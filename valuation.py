@@ -1,125 +1,142 @@
 """
-Tính giá trị hợp lý của token bằng hai mô hình đơn giản (Huỳnh phụ trách):
-  1. So sánh ngành MC/TVL  : P_mctvl = (trung vị MC/TVL ngành * TVL) / Circulating Supply
-  2. Tỷ số NVT theo ngành  : P_nvt   = (trung vị NVT ngành * Volume 24h) / Circulating Supply
-  3. Tổng hợp có trọng số : P_fair  = 0.6 * P_mctvl + 0.4 * P_nvt
+Tính giá trị hợp lý, kết luận định giá và cờ cảnh báo theo thiết kế Mục 4.2 (Huỳnh phụ trách):
+  1. So sánh MC/TVL : P(MC/TVL) = P_market * median_peer(MC/TVL) * TVL / MarketCap
+  2. Tỷ số P/F      : P(P/F)    = P_market * median_peer(MC/Fees) * Fees / MarketCap
+  3. Giá hợp lý     : trung bình cộng các mô hình tính được; lệch > ±20% -> Định giá thấp/cao
+  4. Cảnh báo       : treasury_flag (< 0.8) và risk_flag (khối lượng, thanh khoản, cung lưu hành)
 
 Chạy:
-    python valuation.py
+  python valuation.py
+  python valuation.py data/raw/snapshot_2026-12-08.csv
 """
 
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent
-DATA_PATH = ROOT / "data" / "market_data.csv"
-RESULTS_PATH = ROOT / "data" / "results.csv"
+RAW_DIR = ROOT / "data" / "raw"
+RESULTS_PATH = ROOT / "results.csv"
 
-SIGNAL_THRESHOLD_PCT = 10.0
-W_MCTVL = 0.6
-W_NVT = 0.4
-
-
-def _sector_benchmark(series: pd.Series, sectors: pd.Series) -> pd.Series:
-    """Tính trung vị theo ngành; nếu ngành chỉ có 1 token hoặc thiếu dữ liệu thì dùng trung vị toàn cục."""
-    valid = series.replace([np.inf, -np.inf], np.nan)
-    global_med = float(valid.dropna().median()) if valid.dropna().any() else 1.0
-
-    sector_meds = {}
-    for sec, idx in sectors.groupby(sectors).groups.items():
-        vals = valid.loc[idx].dropna()
-        sector_meds[sec] = float(vals.median()) if len(vals) >= 2 else global_med
-
-    return sectors.map(sector_meds).fillna(global_med)
+THRESHOLD = 0.20  # lệch quá 20% so với giá thị trường thì kết luận cao/thấp
+MIN_PEERS = 2     # số token tối thiểu còn lại trong ngành để lấy trung vị
+COLUMNS = [
+    "token", "sector", "address", "price_market", "market_cap", "fdv",
+    "circ_ratio", "volume_24h", "liquidity_usd", "tvl", "fees_annual",
+    "treasury_flag", "model_comparable", "model_pf", "price_fair",
+    "deviation", "verdict", "risk_flag",
+]
 
 
-def classify_signal(diff_pct: float, threshold: float = SIGNAL_THRESHOLD_PCT) -> str:
-    """Phân loại định giá dựa trên % chênh lệch giữa giá hợp lý và giá thị trường."""
-    if pd.isna(diff_pct):
-        return "N/A"
-    if diff_pct > threshold:
-        return "Undervalued"
-    if diff_pct < -threshold:
-        return "Overvalued"
-    return "Fair"
-
-
-def run_valuation(
-    data_path: Path = DATA_PATH,
-    out_path: Path = RESULTS_PATH,
-    w_mctvl: float = W_MCTVL,
-    w_nvt: float = W_NVT,
-) -> pd.DataFrame:
-    """Đọc dữ liệu thị trường, tính giá hợp lý cho từng token và lưu ra results.csv."""
-    if not data_path.exists():
-        raise FileNotFoundError(f"Chưa có {data_path}. Hãy chạy 'python collect.py' trước.")
-
-    df = pd.read_csv(data_path)
-    supply = pd.to_numeric(df["circulating_supply"], errors="coerce").where(lambda s: s > 0)
-    mcap = pd.to_numeric(df["market_cap"], errors="coerce").where(lambda s: s > 0)
-    tvl = pd.to_numeric(df["tvl"], errors="coerce").where(lambda s: s > 0)
-    vol = pd.to_numeric(df["volume_24h"], errors="coerce").where(lambda s: s > 0)
-    price = pd.to_numeric(df["price_usd"], errors="coerce").where(lambda s: s > 0)
-
-    # 1. Mô hình so sánh MC/TVL
-    mc_tvl = mcap / tvl
-    bench_mctvl = _sector_benchmark(mc_tvl, df["sector"])
-    fair_mctvl = (bench_mctvl * tvl) / supply
-
-    # 2. Mô hình NVT (Market Cap / Volume 24h)
-    nvt = mcap / vol
-    bench_nvt = _sector_benchmark(nvt, df["sector"])
-    fair_nvt = (bench_nvt * vol) / supply
-
-    # 3. Kết hợp có trọng số cố định (chuẩn hóa nếu một mô hình bị NaN)
-    w1 = np.where(fair_mctvl.notna(), w_mctvl, 0.0)
-    w2 = np.where(fair_nvt.notna(), w_nvt, 0.0)
-    w_sum = w1 + w2
-    fair_price = (fair_mctvl.fillna(0.0) * w1 + fair_nvt.fillna(0.0) * w2) / np.where(w_sum > 0, w_sum, np.nan)
-
-    diff_pct = (fair_price - price) / price * 100.0
-
-    out = pd.DataFrame(
-        {
-            "date": df["date"],
-            "symbol": df["symbol"],
-            "name": df["name"],
-            "sector": df["sector"],
-            "price_usd": price.round(4),
-            "mc_tvl": mc_tvl.round(4),
-            "benchmark_mc_tvl": bench_mctvl.round(4),
-            "fair_price_mctvl": fair_mctvl.round(4),
-            "nvt": nvt.round(4),
-            "benchmark_nvt": bench_nvt.round(4),
-            "fair_price_nvt": fair_nvt.round(4),
-            "fair_price": fair_price.round(4),
-            "diff_pct": diff_pct.round(2),
-            "signal": [classify_signal(x) for x in diff_pct],
-            "sepolia_address": df["sepolia_address"],
-            "source": df.get("source", "sample"),
-        }
-    )
-
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out.to_csv(out_path, index=False)
-
-    valid = out.dropna(subset=["price_usd", "fair_price"])
-    mae = float(np.mean(np.abs(valid["fair_price"] - valid["price_usd"]))) if not valid.empty else float("nan")
-    mape = float(np.mean(np.abs((valid["price_usd"] - valid["fair_price"]) / valid["price_usd"])) * 100) if not valid.empty else float("nan")
-
-    print(out[["symbol", "sector", "price_usd", "fair_price", "diff_pct", "signal"]].to_string(index=False))
-    print(f"\n[valuation] MAE = ${mae:,.4f} | MAPE = {mape:.2f}% | Đã lưu -> {out_path}")
+def peer_median(df: pd.DataFrame, col: str) -> pd.Series:
+    """Trung vị của col trong cùng ngành, bỏ chính token đang định giá."""
+    out = pd.Series(np.nan, index=df.index, dtype=float)
+    for i, row in df.iterrows():
+        peers = df[(df["sector"] == row["sector"]) & (df.index != i)][col].dropna()
+        if len(peers) >= MIN_PEERS:
+            out[i] = float(peers.median())
     return out
 
 
+def risk_flag(r: pd.Series) -> str:
+    """Gắn cờ rủi ro thanh khoản, khối lượng giao dịch và áp lực pha loãng cung."""
+    needed = ["volume_24h", "liquidity_usd", "circ_ratio", "market_cap"]
+    if r[needed].isna().any() or float(r["market_cap"]) <= 0:
+        return "thiếu dữ liệu"
+    why = []
+    vol = float(r["volume_24h"]) / float(r["market_cap"])
+    if vol < 0.005 or vol > 1.0:
+        why.append("khối lượng bất thường")
+    if float(r["liquidity_usd"]) / float(r["market_cap"]) < 0.01:
+        why.append("thanh khoản thấp")
+    if float(r["circ_ratio"]) < 0.3:
+        why.append("cung lưu hành thấp")
+    return "; ".join(why) if why else "OK"
+
+
+def valuate(df: pd.DataFrame) -> pd.DataFrame:
+    """Tính giá hợp lý theo MC/TVL và P/F, kết luận định giá và các cờ cảnh báo."""
+    d = df.copy()
+    if "treasury_usd" not in d:
+        d["treasury_usd"] = np.nan
+
+    numeric_cols = [
+        "price_market", "market_cap", "fdv", "circ_ratio",
+        "volume_24h", "liquidity_usd", "tvl", "fees_annual", "treasury_usd",
+    ]
+    for c in numeric_cols:
+        if c in d.columns:
+            d[c] = pd.to_numeric(d[c], errors="coerce")
+
+    mcap = d["market_cap"].where(d["market_cap"] > 0)
+    tvl = d["tvl"].where(d["tvl"] > 0)
+    fees = d["fees_annual"].where(d["fees_annual"] > 0)  # phí <= 0: bỏ qua P/F
+    price = d["price_market"].where(d["price_market"] > 0)
+
+    d["mc_tvl"] = mcap / tvl
+    d["mc_fees"] = mcap / fees
+
+    # giá hợp lý = giá thị trường * (vốn hóa hợp lý / vốn hóa hiện tại)
+    d["model_comparable"] = price * peer_median(d, "mc_tvl") * tvl / mcap
+    d["model_pf"] = price * peer_median(d, "mc_fees") * fees / mcap
+    d["price_fair"] = d[["model_comparable", "model_pf"]].mean(axis=1)  # bỏ qua NaN
+    d["deviation"] = d["price_fair"] / price - 1
+
+    d["verdict"] = np.select(
+        [d["deviation"].isna(), d["deviation"] > THRESHOLD, d["deviation"] < -THRESHOLD],
+        ["Không đủ dữ liệu", "Định giá thấp", "Định giá cao"],
+        default="Hợp lý",
+    )
+
+    ratio = d["treasury_usd"] / mcap
+    d["treasury_flag"] = np.where(
+        ratio.isna(),
+        "",
+        np.where(ratio < 0.8, "Treasury thấp", "OK"),
+    )
+    d["risk_flag"] = d.apply(risk_flag, axis=1)
+    return d[COLUMNS]
+
+
+def run_valuation(
+    snapshot_path: Optional[Path] = None,
+    out_path: Path = RESULTS_PATH,
+) -> pd.DataFrame:
+    """Đọc ảnh chụp mới nhất (hoặc file chỉ định), định giá và xuất results.csv."""
+    if snapshot_path is None:
+        snapshots = sorted(RAW_DIR.glob("snapshot_*.csv"))
+        if not snapshots:
+            raise FileNotFoundError(
+                f"Chưa có tệp snapshot_*.csv trong {RAW_DIR}. Hãy chạy 'python collect.py' trước."
+            )
+        snapshot_path = snapshots[-1]
+
+    result = valuate(pd.read_csv(snapshot_path))
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    result.to_csv(out_path, index=False)
+
+    valid = result.dropna(subset=["price_market", "price_fair"])
+    if not valid.empty:
+        mae = float(np.mean(np.abs(valid["price_fair"] - valid["price_market"])))
+        mape = float(
+            np.mean(np.abs((valid["price_market"] - valid["price_fair"]) / valid["price_market"])) * 100
+        )
+    else:
+        mae, mape = float("nan"), float("nan")
+
+    print(result[["token", "price_market", "price_fair", "deviation", "verdict", "risk_flag"]].to_string(index=False))
+    print(f"\n[valuation] MAE = ${mae:,.4f} | MAPE = {mape:.2f}% | Đã lưu -> {out_path}")
+    return result
+
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Tính giá trị hợp lý cho các token")
-    parser.add_argument("--data", type=Path, default=DATA_PATH)
-    parser.add_argument("--out", type=Path, default=RESULTS_PATH)
+    parser = argparse.ArgumentParser(description="Định giá token từ ảnh chụp dữ liệu thị trường")
+    parser.add_argument("snapshot", nargs="?", type=Path, default=None, help="Đường dẫn file snapshot_*.csv")
+    parser.add_argument("--out", type=Path, default=RESULTS_PATH, help="Đường dẫn file kết quả results.csv")
     args = parser.parse_args()
-    run_valuation(data_path=args.data, out_path=args.out)
+    run_valuation(snapshot_path=args.snapshot, out_path=args.out)
