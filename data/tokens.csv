@@ -1,9 +1,4 @@
-symbol,name,sector,coingecko_id,defillama_slug,sepolia_address
-UNI,Uniswap,DEX,uniswap,uniswap,0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984
-CRV,Curve DAO,DEX,curve-dao-token,curve-dex,0xD533a949740bb3306d119CC777fa900bA034cd52
-SUSHI,SushiSwap,DEX,sushi,sushiswap,0x6B3595068778DD592e39A122f4f5a5cF09C90fE2
-AAVE,Aave,Lending,aave,aave,0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9
-COMP,Compound,Lending,compound-governance-token,compound-finance,0xc00e94Cb662C3520282E6f5717214004A7f26888
-MKR,Maker,Lending,maker,makerdao,0x9f8F72aA9304c8B593d555F12eF6589cC3A579A2
-LDO,Lido DAO,Liquid Staking,lido-dao,lido,0x5A98FcBEA516Cf06857215779Fd812CA3beF1B32
-SNX,Synthetix,Derivatives,havven,synthetix,0xC011a73ee8576Fb46F5E1c5751cA3B9Fe0af2a6F
+symbol,name,coingecko_id,coinmetrics_asset,defillama_chain,reference_address
+BTC,Bitcoin,bitcoin,btc,Bitcoin,0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599
+ETH,Ethereum,ethereum,eth,Ethereum,0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2
+SOL,Solana,solana,sol,Solana,0xD31a59c85aE9D8edEFeC411D448f90841571b89c

@@ -7,18 +7,24 @@
 
 ```text
 ├── data/
-│   ├── tokens.csv              # Danh sách token, ngành và địa chỉ trên Sepolia
-│   ├── market_data.csv         # Dữ liệu giá, vốn hóa, volume, TVL (sinh bởi collect.py)
-│   └── results.csv             # Kết quả định giá (sinh bởi valuation.py)
-├── contract/
-│   └── TokenValuation.sol      # Smart contract lưu giá trị hợp lý trên Ethereum Sepolia
-├── collect.py                  # Thu thập dữ liệu từ CoinGecko & DefiLlama
-├── valuation.py                # Tính giá hợp lý theo MC/TVL, NVT và tổng hợp
+│   ├── tokens.csv              # BTC, ETH, SOL: id nguồn dữ liệu và địa chỉ tham chiếu làm khóa on-chain
+│   ├── raw/<SYMBOL>.csv        # Dữ liệu thô theo token (sinh bởi collect.py)
+│   ├── market_data.csv         # Dữ liệu ngày đã làm sạch (sinh bởi collect.py)
+│   ├── history.csv             # Giá hợp lý theo ngày của 4 mô hình + tổng hợp (valuation.py)
+│   ├── results.csv             # Kết quả ngày mới nhất (valuation.py)
+│   └── evaluation.csv          # MAE, RMSE, MAPE trên giai đoạn kiểm tra (valuation.py)
+├── contract/TokenValuation.sol # Smart contract lưu giá trị hợp lý trên Ethereum Sepolia
+├── collect.py                  # Thu thập (CoinGecko, Coin Metrics, DefiLlama) + tiền xử lý
+├── valuation.py                # NVT, Metcalfe, dòng thu nhập, so sánh đối thủ + trọng số + sai số
 ├── publish.py                  # Ghi kết quả định giá lên Sepolia Testnet
-├── app.py                      # Giao diện Streamlit hiển thị kết quả
+├── app.py                      # Giao diện Streamlit (chọn token và khoảng thời gian)
 ├── requirements.txt
 └── .env.example
 ```
+
+Lưu ý: dữ liệu mẫu (`--mock` hoặc khi API lỗi) là chuỗi tổng hợp, không phải thị trường thật; cột `source` ghi rõ `live`/`sample`.
+Địa chỉ trong `tokens.csv` (WBTC, WETH, wSOL) là địa chỉ tham chiếu mainnet dùng làm khóa trong contract, không phải token deploy trên Sepolia.
+Mô hình dòng thu nhập dùng giả định r = 15%, g = 5% (`valuation.py`).
 
 ## 2. Cài đặt
 
