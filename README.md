@@ -1,7 +1,7 @@
 # Công cụ Định giá Token Dựa trên Dữ liệu Thị trường (Đề tài R)
 
 **Môn học:** Chuỗi khối và công nghệ sổ cái phân tán (65KTPM)  
-**Nhóm thực hiện:** Nguyễn Văn Huỳnh, Nguyễn Nam Khánh, Nguyễn Đình Kha, Lê Tuấn Khanh
+**Nhóm thực hiện:** Nguyễn Văn Huỳnh, Ngô Đức Nam Khánh, Nguyễn Đình Kha, Lê Tuấn Khanh
 
 ## 1. Cấu trúc dự án
 
