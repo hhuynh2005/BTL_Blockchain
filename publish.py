@@ -54,7 +54,7 @@ ABI = [
 
 def to_onchain_value(price_usd: float) -> int:
     """Quy đổi giá USD sang số nguyên uint256 (nhân 10^8)."""
-    if price_usd <= 0:
+    if pd.isna(price_usd) or price_usd <= 0:
         raise ValueError("Giá trị định giá phải lớn hơn 0.")
     return int(round(float(price_usd) * SCALE))
 
@@ -104,6 +104,9 @@ def publish_valuations(
     if not w3.is_connected():
         raise ConnectionError("Không kết nối được tới RPC Sepolia.")
 
+    if w3.eth.chain_id != SEPOLIA_CHAIN_ID:
+        raise ConnectionError(f"RPC không phải Sepolia (chainId={w3.eth.chain_id}, cần {SEPOLIA_CHAIN_ID}).")
+
     acct = w3.eth.account.from_key(private_key)
     contract = w3.eth.contract(address=Web3.to_checksum_address(contract_addr), abi=ABI)
     nonce = w3.eth.get_transaction_count(acct.address)
@@ -121,7 +124,7 @@ def publish_valuations(
         receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=120)
         stored_value, _ = contract.functions.getValuation(token_addr).call()
 
-        tx_hex = tx_hash.hex()
+        tx_hex = Web3.to_hex(tx_hash)
         status = "confirmed" if receipt.status == 1 and stored_value == value else "failed"
         print(f"[publish] {r['token']}: value={value} | tx={tx_hex} | status={status}")
         rows.append(
@@ -137,8 +140,9 @@ def publish_valuations(
         nonce += 1
 
     out = pd.DataFrame(rows)
+    out["published_at"] = pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d %H:%M:%S")
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    out.to_csv(log_path, index=False)
+    out.to_csv(log_path, mode="a", header=not log_path.exists(), index=False)
     print(f"[publish] Đã lưu log giao dịch -> {log_path}")
     return out
 

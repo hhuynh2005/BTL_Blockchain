@@ -1,0 +1,10 @@
+Phạm vi,Mô hình,n,MAE,RMSE,MAPE_%,MdAPE_%
+Toàn bộ hợp lệ,So sánh MC/TVL,4,0.5791,1.0547,55.86,36.79
+Toàn bộ hợp lệ,Tỷ số P/F,4,0.2637,0.4565,37.18,25.26
+Toàn bộ hợp lệ,Kết hợp (MC/TVL + P/F),4,0.1857,0.302,33.89,33.69
+Ngành DEX,So sánh MC/TVL,4,0.5791,1.0547,55.86,36.79
+Ngành DEX,Tỷ số P/F,4,0.2637,0.4565,37.18,25.26
+Ngành DEX,Kết hợp (MC/TVL + P/F),4,0.1857,0.302,33.89,33.69
+Ngành Cho vay,So sánh MC/TVL,0,,,,
+Ngành Cho vay,Tỷ số P/F,0,,,,
+Ngành Cho vay,Kết hợp (MC/TVL + P/F),0,,,,
