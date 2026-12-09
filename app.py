@@ -43,7 +43,7 @@ RPC_URL = os.getenv("RPC_URL", "")
 CONTRACT_ADDRESS = os.getenv("SEPOLIA_CONTRACT_ADDRESS", "")
 
 st.set_page_config(
-    page_title="Token Valuation Tool | Đề tài R - Blockchain",
+    page_title="Định giá Token | Đề tài R - Chuỗi khối",
     page_icon="🪙",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -188,21 +188,23 @@ eval_df = pd.read_csv(EVAL_PATH) if EVAL_PATH.exists() else evaluate_results(res
 
 snap_date = str(snapshot_df["date"].iloc[0]) if snapshot_df is not None and "date" in snapshot_df.columns else "N/A"
 valid_count = int(results["price_fair"].notna().sum())
+data_origin_label = "Dữ liệu thật (API)" if (RAW_DIR / snap_date / "coingecko.json").exists() else "Dữ liệu mẫu (Mock)"
 
 # Hero Header ------------------------------------------------------------------
 st.markdown(
     f"""
-    <div class="hero-card">
+    <div class="hero-card" translate="no">
         <div class="hero-title">🪙 Công cụ Định giá Token Dựa trên Dữ liệu Thị trường &amp; On-Chain</div>
         <p class="hero-sub">
             Môn: <b>Chuỗi khối và công nghệ sổ cái phân tán (65KTPM)</b> &nbsp;|&nbsp;
             Đề tài R &nbsp;|&nbsp; Nhóm: <b>Nguyễn Văn Huỳnh, Ngô Đức Nam Khánh, Nguyễn Đình Kha, Lê Tuấn Khanh</b>
         </p>
         <div>
-            <span class="pill">📅 Snapshot: {snap_date} ({snapshot_name or 'results.csv'})</span>
+            <span class="pill">📅 Dữ liệu ngày: {snap_date} ({snapshot_name or 'results.csv'})</span>
+            <span class="pill">🌐 Nguồn: {data_origin_label}</span>
             <span class="pill">🧮 Mô hình: MC/TVL &amp; P/F (±{int(THRESHOLD * 100)}%)</span>
             <span class="pill">✅ Đủ dữ liệu: {valid_count}/{len(results)} token</span>
-            <span class="pill">⛓️ Target: Ethereum Sepolia</span>
+            <span class="pill">⛓️ Mạng đích: Ethereum Sepolia</span>
         </div>
     </div>
     """,
@@ -301,6 +303,7 @@ with tab1:
         str(row["risk_flag"]),
         f"Treasury: {treasury_txt}",
         delta_color="off",
+        delta_arrow="off",
     )
 
     st.markdown("---")
@@ -423,25 +426,20 @@ with tab1:
 with tab2:
     st.subheader("Đánh giá sai số định lượng (Chương 5)")
     overall_err = compute_error_metrics(results["price_market"], results["price_fair"])
-    e1, e2, e3, e4 = st.columns(4)
-    e1.metric("Số token đánh giá", f"{overall_err['n']} / {len(results)}")
-    e2.metric("MAE (Kết hợp)", f"${overall_err['MAE']:,.4f}" if pd.notna(overall_err["MAE"]) else "N/A")
-    e3.metric("RMSE (Kết hợp)", f"${overall_err['RMSE']:,.4f}" if pd.notna(overall_err["RMSE"]) else "N/A")
-    e4.metric(
-        "MAPE / MdAPE",
-        f"{overall_err['MAPE_%']:.2f}%" if pd.notna(overall_err["MAPE_%"]) else "N/A",
-        f"MdAPE: {overall_err['MdAPE_%']:.2f}%" if pd.notna(overall_err["MdAPE_%"]) else None,
-        delta_color="off",
-    )
+    e1, e2, e3, e4, e5 = st.columns(5)
+    e1.metric("Token đánh giá", f"{overall_err['n']} / {len(results)}")
+    e2.metric("MAE (Kết hợp)", f"${overall_err['MAE']:,.4f}" if pd.notna(overall_err["MAE"]) else "–")
+    e3.metric("RMSE (Kết hợp)", f"${overall_err['RMSE']:,.4f}" if pd.notna(overall_err["RMSE"]) else "–")
+    e4.metric("MAPE (%)", f"{overall_err['MAPE_%']:.2f}%" if pd.notna(overall_err["MAPE_%"]) else "–")
+    e5.metric("MdAPE (%)", f"{overall_err['MdAPE_%']:.2f}%" if pd.notna(overall_err["MdAPE_%"]) else "–")
 
     st.markdown("**Bảng tổng hợp sai số theo từng mô hình và ngành (`reports/eval_summary.csv`)**")
-    st.dataframe(
-        eval_df.style.format(
-            {"MAE": "${:,.4f}", "RMSE": "${:,.4f}", "MAPE_%": "{:.2f}%", "MdAPE_%": "{:.2f}%"},
-            na_rep="–",
-        ),
-        width="stretch",
-    )
+    eval_display = eval_df.copy()
+    for col, fmt in [("MAE", "${:,.4f}"), ("RMSE", "${:,.4f}"), ("MAPE_%", "{:.2f}%"), ("MdAPE_%", "{:.2f}%")]:
+        if col in eval_display.columns:
+            eval_display[col] = eval_display[col].map(lambda v, f=fmt: f.format(v) if pd.notna(v) else "–")
+    eval_display = eval_display.rename(columns={"MAPE_%": "MAPE (%)", "MdAPE_%": "MdAPE (%)"})
+    st.dataframe(eval_display, width="stretch", hide_index=True)
 
     r_left, r_right = st.columns(2)
     with r_left:
