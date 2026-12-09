@@ -12,8 +12,8 @@
 | Thành viên | Nhiệm vụ kỹ thuật | Tệp phụ trách | Chức năng chính |
 |---|---|---|---|
 | **Nguyễn Văn Huỳnh** | Thu thập dữ liệu, mô hình định giá & quản lý repo | `data/tokens.csv`, `collect.py`, `valuation.py`, `tests/test_core.py`, `README.md` | Thu thập API (CoinGecko, DefiLlama, GeckoTerminal), tính giá hợp lý theo `MC/TVL`, `P/F`, gắn cờ rủi ro và xuất `results.csv` |
-| **Ngô Đức Nam Khánh** | Smart contract, triển khai chuỗi & giao diện | `contract/TokenValuation.sol`, `contract/TokenValuation.json`, `deploy.py`, `publish.py`, `app.py`, `tests/test_contract.py`, `.github/workflows/daily-collect.yml` | Biên dịch và deploy hợp đồng lên Sepolia, ghi/đọc `setValuation`/`getValuation`, giao diện Streamlit 5 tab, kiểm thử EVM và lịch chạy tự động |
-| **Nguyễn Đình Kha** | Dữ liệu Treasury & kiểm thử quy tắc định giá | `treasury.py`, `tests/test_valuation_rules.py` | Thu thập Treasury thanh khoản từ DefiLlama (loại trừ `OwnTokens`), kiểm thử các trường hợp biên và quy tắc gắn cờ |
+| **Ngô Đức Nam Khánh** | Smart contract, triển khai chuỗi & giao diện | `contract/TokenValuation.sol`, `contract/TokenValuation.json`, `deploy.py`, `publish.py`, `app.py` | Biên dịch và deploy hợp đồng lên Sepolia, ghi/đọc `setValuation`/`getValuation`, xây dựng giao diện Streamlit 5 tab |
+| **Nguyễn Đình Kha** | Dữ liệu Treasury, kiểm thử & tự động hóa lịch | `treasury.py`, `tests/test_valuation_rules.py`, `tests/test_contract.py`, `.github/workflows/daily-collect.yml` | Thu thập Treasury thanh khoản từ DefiLlama (loại trừ `OwnTokens`), kiểm thử quy tắc định giá, kiểm thử hợp đồng trên EVM cục bộ và cấu hình lịch thu thập `00:00 UTC` |
 | **Lê Tuấn Khanh** | Đánh giá sai số & trực quan hóa biểu đồ | `evaluate.py`, `charts.py` | Tính `MAE`, `RMSE`, `MAPE`, `MdAPE` theo mô hình và ngành (`reports/eval_summary.csv`), xuất biểu đồ phân tích EDA và Chương 5 |
 
 ### 1.2. Phân công viết báo cáo và bàn giao dữ liệu
