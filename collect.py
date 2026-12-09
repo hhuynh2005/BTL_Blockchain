@@ -1,212 +1,211 @@
 """
-Thu thập và tiền xử lý dữ liệu thị trường theo ngày (Huỳnh phụ trách) - Chương 3 báo cáo.
+Thu thập dữ liệu thị trường và on-chain theo thiết kế Chương 3 (Huỳnh phụ trách).
 
-Nguồn (mục 3.1-3.2):
-  - CoinGecko  : giá, vốn hóa, volume 24h theo ngày
-  - Coin Metrics Community API : địa chỉ hoạt động, giá trị giao dịch on-chain, phí giao dịch
-  - DefiLlama  : TVL theo chuỗi
+Nguồn dữ liệu:
+  - CoinGecko     : giá, vốn hóa, FDV, khối lượng 24 giờ (/api/v3/coins/markets)
+  - DefiLlama     : TVL (/tvl/{slug}), phí giao thức năm (/summary/fees/{slug})
+  - GeckoTerminal : thanh khoản pool lớn nhất trên Ethereum (/networks/eth/tokens/{address}/pools)
 
 Chạy:
-    python collect.py          # Dữ liệu thật (token nào lỗi API sẽ dùng dữ liệu mẫu, cột source = sample)
-    python collect.py --mock   # Dữ liệu mẫu tổng hợp để chạy offline/demo
+  python collect.py          # Thu thập từ API thật, lưu data/raw/snapshot_YYYY-MM-DD.csv
+  python collect.py --mock   # Sinh ảnh chụp dữ liệu mẫu phục vụ demo/kiểm thử offline
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime as dt
+import json
 import time
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Dict, List, Optional
 
-import numpy as np
 import pandas as pd
 import requests
 
+COINGECKO = "https://api.coingecko.com/api/v3"
+LLAMA = "https://api.llama.fi"
+GECKOTERMINAL = "https://api.geckoterminal.com/api/v2"
 ROOT = Path(__file__).resolve().parent
 TOKENS_PATH = ROOT / "data" / "tokens.csv"
-OUT_PATH = ROOT / "data" / "market_data.csv"
-RAW_DIR = ROOT / "data" / "raw"
+RAW = ROOT / "data" / "raw"
+PAUSE = 2.5  # giây giữa hai lần gọi, tránh rate limit của API miễn phí
 
-COINGECKO_CHART_URL = "https://api.coingecko.com/api/v3/coins/{id}/market_chart"
-COINMETRICS_URL = "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics"
-DEFILLAMA_CHAIN_TVL_URL = "https://api.llama.fi/v2/historicalChainTvl/{chain}"
-
-COLUMNS = [
-    "date", "symbol", "price_usd", "market_cap", "volume_24h", "circulating_supply",
-    "active_addresses", "tx_value_usd", "fees_usd", "tvl",
-]
-NUMERIC = COLUMNS[2:]
-RATE_LIMIT_SLEEP = 2.0  # giây chờ giữa các lần gọi API (mục 3.3)
-
-# Tham số để sinh dữ liệu mẫu tổng hợp (KHÔNG phải dữ liệu thị trường thật)
-SAMPLE_PARAMS = {
-    "BTC": dict(price=90_000, supply=19.8e6, nvt=60, mc_per_addr2=1.5e-3, fee_ratio=3e-4, mc_tvl=250, vol=0.02, turnover=0.025),
-    "ETH": dict(price=3_200, supply=120.7e6, nvt=45, mc_per_addr2=3.0e-4, fee_ratio=1.5e-3, mc_tvl=12, vol=0.03, turnover=0.04),
-    "SOL": dict(price=150, supply=480e6, nvt=30, mc_per_addr2=6.0e-6, fee_ratio=8e-4, mc_tvl=18, vol=0.045, turnover=0.06),
+# Dữ liệu mẫu tương ứng 7 token trong data/tokens.csv khi chạy offline (--mock)
+MOCK_SNAPSHOT: Dict[str, Dict[str, Optional[float]]] = {
+    "UNI": {
+        "price_market": 8.20, "market_cap": 4_920_000_000.0, "fdv": 8_200_000_000.0,
+        "volume_24h": 240_000_000.0, "liquidity_usd": 115_000_000.0,
+        "tvl": 4_500_000_000.0, "fees_annual": 780_000_000.0, "treasury_usd": None,
+    },
+    "CRV": {
+        "price_market": 0.55, "market_cap": 687_500_000.0, "fdv": 1_210_000_000.0,
+        "volume_24h": 85_000_000.0, "liquidity_usd": 42_000_000.0,
+        "tvl": 1_900_000_000.0, "fees_annual": 45_000_000.0, "treasury_usd": None,
+    },
+    "SUSHI": {
+        "price_market": 1.05, "market_cap": 273_000_000.0, "fdv": 290_000_000.0,
+        "volume_24h": 42_000_000.0, "liquidity_usd": 18_500_000.0,
+        "tvl": 350_000_000.0, "fees_annual": 24_000_000.0, "treasury_usd": None,
+    },
+    "BAL": {
+        "price_market": 2.40, "market_cap": 144_000_000.0, "fdv": 230_000_000.0,
+        "volume_24h": 14_000_000.0, "liquidity_usd": 22_000_000.0,
+        "tvl": 820_000_000.0, "fees_annual": 18_000_000.0, "treasury_usd": None,
+    },
+    "AAVE": {
+        "price_market": 145.00, "market_cap": 2_175_000_000.0, "fdv": 2_320_000_000.0,
+        "volume_24h": 195_000_000.0, "liquidity_usd": 58_000_000.0,
+        "tvl": 12_500_000_000.0, "fees_annual": 340_000_000.0, "treasury_usd": None,
+    },
+    "COMP": {
+        "price_market": 52.00, "market_cap": 442_000_000.0, "fdv": 520_000_000.0,
+        "volume_24h": 38_000_000.0, "liquidity_usd": 12_000_000.0,
+        "tvl": 2_400_000_000.0, "fees_annual": 42_000_000.0, "treasury_usd": None,
+    },
+    "MKR": {
+        "price_market": 1520.00, "market_cap": 1_368_000_000.0, "fdv": 1_490_000_000.0,
+        "volume_24h": 72_000_000.0, "liquidity_usd": 35_000_000.0,
+        "tvl": 6_200_000_000.0, "fees_annual": 210_000_000.0, "treasury_usd": None,
+    },
 }
 
 
-# --------------------------------------------------------------------------- tải dữ liệu thật
-def _get_json(url: str, params: Optional[dict] = None, retries: int = 3, timeout: int = 20):
-    """GET kèm chờ và thử lại khi bị giới hạn tần suất (HTTP 429)."""
-    for attempt in range(retries):
-        resp = requests.get(url, params=params, timeout=timeout)
-        if resp.status_code == 429:
-            time.sleep(RATE_LIMIT_SLEEP * (attempt + 2))
-            continue
-        resp.raise_for_status()
-        return resp.json()
-    raise RuntimeError(f"Bị giới hạn tần suất khi gọi {url}")
+def get_json(url: str, params: Optional[dict] = None, retries: int = 3):
+    """Gọi HTTP GET trả về JSON, có thử lại khi gặp lỗi hoặc giới hạn tốc độ."""
+    for i in range(retries):
+        try:
+            r = requests.get(
+                url,
+                params=params,
+                headers={"User-Agent": "token-valuation-tool/1.0"},
+                timeout=30,
+            )
+            if r.status_code == 200:
+                return r.json()
+        except requests.RequestException:
+            pass
+        time.sleep(PAUSE * (i + 1))
+    return None
 
 
-def _to_day(ms: float) -> str:
-    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
+def fetch_markets(ids: List[str]) -> Dict[str, dict]:
+    """Giá, vốn hóa, FDV, khối lượng 24h từ CoinGecko."""
+    data = get_json(
+        f"{COINGECKO}/coins/markets",
+        {"vs_currency": "usd", "ids": ",".join(ids)},
+    ) or []
+    return {m["id"]: m for m in data}
 
 
-def fetch_coingecko_history(cg_id: str, days: int) -> pd.DataFrame:
-    js = _get_json(COINGECKO_CHART_URL.format(id=cg_id), {"vs_currency": "usd", "days": days, "interval": "daily"})
-    parts = {}
-    for key, col in (("prices", "price_usd"), ("market_caps", "market_cap"), ("total_volumes", "volume_24h")):
-        parts[col] = pd.Series({_to_day(t): v for t, v in js[key]})
-    df = pd.DataFrame(parts)
-    df.index.name = "date"
-    return df.reset_index()
+def fetch_tvl(slug: str) -> Optional[float]:
+    """Tổng giá trị khóa (TVL, USD) từ DefiLlama."""
+    v = get_json(f"{LLAMA}/tvl/{slug}")
+    return float(v) if isinstance(v, (int, float)) else None
 
 
-def fetch_coinmetrics_history(asset: str, days: int) -> pd.DataFrame:
-    start = (datetime.now(timezone.utc) - timedelta(days=days + 5)).strftime("%Y-%m-%d")
-    js = _get_json(
-        COINMETRICS_URL,
-        {"assets": asset, "metrics": "AdrActCnt,TxTnsfrValAdjUSD,FeeTotUSD", "frequency": "1d",
-         "start_time": start, "page_size": 10000},
-    )
-    rows = [
-        {
-            "date": item["time"][:10],
-            "active_addresses": item.get("AdrActCnt"),
-            "tx_value_usd": item.get("TxTnsfrValAdjUSD"),
-            "fees_usd": item.get("FeeTotUSD"),
-        }
-        for item in js.get("data", [])
-    ]
-    return pd.DataFrame(rows, columns=["date", "active_addresses", "tx_value_usd", "fees_usd"])
+def fetch_fees_year(slug: str) -> Optional[float]:
+    """Phí giao thức trong 12 tháng (DefiLlama); thiếu thì lấy 30 ngày * 12."""
+    d = get_json(f"{LLAMA}/summary/fees/{slug}") or {}
+    if d.get("total1y"):
+        return float(d["total1y"])
+    if d.get("total30d"):
+        return float(d["total30d"]) * 12
+    return None
 
 
-def fetch_defillama_tvl_history(chain: str) -> pd.DataFrame:
-    js = _get_json(DEFILLAMA_CHAIN_TVL_URL.format(chain=chain))
-    return pd.DataFrame({"date": [_to_day(i["date"] * 1000) for i in js], "tvl": [i["tvl"] for i in js]})
+def fetch_liquidity(address: str) -> Optional[float]:
+    """Thanh khoản (USD) của pool lớn nhất chứa token, từ GeckoTerminal."""
+    d = get_json(f"{GECKOTERMINAL}/networks/eth/tokens/{address}/pools")
+    try:
+        return max(float(p["attributes"]["reserve_in_usd"]) for p in d["data"])
+    except (TypeError, KeyError, ValueError):
+        return None
 
 
-def fetch_live_token(tok: pd.Series, days: int) -> pd.DataFrame:
-    cg = fetch_coingecko_history(tok["coingecko_id"], days)
-    time.sleep(RATE_LIMIT_SLEEP)
-    cm = fetch_coinmetrics_history(tok["coinmetrics_asset"], days)
-    time.sleep(RATE_LIMIT_SLEEP)
-    tvl = fetch_defillama_tvl_history(tok["defillama_chain"])
-    df = cg.merge(cm, on="date", how="left").merge(tvl, on="date", how="left")
-    df["symbol"] = tok["symbol"]
-    df["circulating_supply"] = df["market_cap"] / df["price_usd"]
-    return df[COLUMNS]
-
-
-# --------------------------------------------------------------------------- dữ liệu mẫu
-def sample_token(symbol: str, days: int, end: Optional[datetime] = None) -> pd.DataFrame:
-    """Sinh chuỗi ngày tổng hợp (seed cố định) để demo offline. Không phải dữ liệu thật."""
-    p = SAMPLE_PARAMS[symbol]
-    rng = np.random.default_rng(sum(map(ord, symbol)))
-    end = end or datetime.now(timezone.utc)
-    dates = pd.date_range(end=pd.Timestamp(end).normalize().tz_localize(None), periods=days, freq="D")
-    price = p["price"] * np.exp(np.cumsum(rng.normal(0, p["vol"], days)))
-    price = price * p["price"] / price[-1]
-    mcap = price * p["supply"]
-    noise = lambda s: np.exp(rng.normal(0, s, days))
-    # Địa chỉ hoạt động ~ sqrt(vốn hóa / hệ số Metcalfe), cộng nhiễu
-    addr = np.sqrt(mcap / p["mc_per_addr2"]) * noise(0.15)
-    return pd.DataFrame(
-        {
-            "date": dates.strftime("%Y-%m-%d"),
-            "symbol": symbol,
-            "price_usd": price,
-            "market_cap": mcap,
-            "volume_24h": mcap * p["turnover"] * noise(0.3),
-            "circulating_supply": p["supply"],
-            "active_addresses": addr,
-            "tx_value_usd": mcap / p["nvt"] * noise(0.25),
-            "fees_usd": mcap * p["fee_ratio"] * noise(0.4),
-            "tvl": mcap / p["mc_tvl"] * noise(0.2),
-        }
-    )
-
-
-# --------------------------------------------------------------------------- tiền xử lý (mục 3.4)
-def preprocess(df: pd.DataFrame, window: int = 15, max_ratio: float = 5.0, max_gap: int = 3) -> pd.DataFrame:
-    """Làm sạch theo từng token: bỏ bản ghi trùng, đồng bộ mốc ngày UTC, loại ngoại lệ, điền giá trị thiếu."""
-    out = []
-    for sym, g in df.groupby("symbol", sort=False):
-        g = g.copy()
-        g["date"] = pd.to_datetime(g["date"], utc=True).dt.tz_localize(None).dt.normalize()
-        g = g.drop_duplicates(subset="date", keep="last").sort_values("date").set_index("date")
-        g = g.reindex(pd.date_range(g.index.min(), g.index.max(), freq="D"))
-        g.index.name = "date"
-        g["symbol"] = sym
-        for col in NUMERIC:
-            s = pd.to_numeric(g[col], errors="coerce").replace([np.inf, -np.inf], np.nan)
-            s = s.where(s > 0)
-            med = s.rolling(window, center=True, min_periods=3).median()
-            ratio = s / med
-            s = s.where(~((ratio > max_ratio) | (ratio < 1 / max_ratio)))  # ngoại lệ bất thường
-            g[col] = s.interpolate(limit=max_gap, limit_area="inside")
-        g = g.dropna(subset=["price_usd", "market_cap"])
-        out.append(g.reset_index())
-    res = pd.concat(out, ignore_index=True)
-    res["date"] = res["date"].dt.strftime("%Y-%m-%d")
-    return res
-
-
-# --------------------------------------------------------------------------- điều phối
-def collect_market_data(
+def collect_snapshot(
     tokens_path: Path = TOKENS_PATH,
-    out_path: Path = OUT_PATH,
-    raw_dir: Optional[Path] = RAW_DIR,
+    raw_dir: Path = RAW,
     use_mock: bool = False,
-    days: int = 365,
-) -> pd.DataFrame:
-    """Thu thập dữ liệu ngày cho từng token, lưu CSV theo token (raw_dir) và CSV gộp đã làm sạch (out_path)."""
-    tokens_df = pd.read_csv(tokens_path)
-    frames = []
-    for i, (_, tok) in enumerate(tokens_df.iterrows()):
-        sym = tok["symbol"]
-        source = "sample"
-        df = None
-        if not use_mock:
-            try:
-                df = fetch_live_token(tok, days)
-                source = "live"
-            except Exception as exc:
-                print(f"[collect] {sym}: không lấy được dữ liệu thật ({exc}); dùng dữ liệu mẫu.")
-            if i < len(tokens_df) - 1:
-                time.sleep(RATE_LIMIT_SLEEP)
-        if df is None:
-            df = sample_token(sym, days)
-        df["source"] = source
-        if raw_dir is not None:
-            Path(raw_dir).mkdir(parents=True, exist_ok=True)
-            df.to_csv(Path(raw_dir) / f"{sym}.csv", index=False)
-        frames.append(df)
+) -> Path:
+    """Thu thập ảnh chụp dữ liệu theo ngày và lưu vào data/raw/snapshot_YYYY-MM-DD.csv."""
+    tokens = pd.read_csv(tokens_path)
+    today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+    out_dir = raw_dir / today
+    out_dir.mkdir(parents=True, exist_ok=True)
 
-    clean = preprocess(pd.concat(frames, ignore_index=True).drop(columns="source"))
-    sources = {t: f["source"].iloc[0] for t, f in zip(tokens_df["symbol"], frames)}
-    clean["source"] = clean["symbol"].map(sources)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    clean.to_csv(out_path, index=False)
-    print(f"[collect] Đã lưu {len(clean)} dòng ({clean['symbol'].nunique()} token) -> {out_path}; nguồn: {sources}")
-    return clean
+    rows = []
+    if use_mock:
+        for _, t in tokens.iterrows():
+            sym = t["symbol"]
+            s = MOCK_SNAPSHOT.get(sym, {})
+            cap, fdv = s.get("market_cap"), s.get("fdv")
+            treasury = t["treasury_usd"] if pd.notna(t.get("treasury_usd")) else s.get("treasury_usd")
+            rows.append(
+                {
+                    "date": today,
+                    "token": sym,
+                    "sector": t["sector"],
+                    "address": t["address"],
+                    "price_market": s.get("price_market"),
+                    "market_cap": cap,
+                    "fdv": fdv,
+                    "circ_ratio": cap / fdv if cap and fdv else None,
+                    "volume_24h": s.get("volume_24h"),
+                    "liquidity_usd": s.get("liquidity_usd"),
+                    "tvl": s.get("tvl"),
+                    "fees_annual": s.get("fees_annual"),
+                    "treasury_usd": treasury,
+                }
+            )
+    else:
+        cache = out_dir / "coingecko.json"  # cache: chạy lại không gọi lại API
+        markets = {}
+        if cache.exists():
+            cached = json.loads(cache.read_text(encoding="utf-8"))
+            if cached:
+                markets = cached
+        if not markets:
+            markets = fetch_markets(tokens["gecko_id"].tolist())
+            if markets:
+                cache.write_text(json.dumps(markets), encoding="utf-8")
+
+        for _, t in tokens.iterrows():
+            m = markets.get(t["gecko_id"], {})
+            time.sleep(PAUSE)
+            cap, fdv = m.get("market_cap"), m.get("fully_diluted_valuation")
+            treasury = t["treasury_usd"] if pd.notna(t.get("treasury_usd")) else None
+            rows.append(
+                {
+                    "date": today,
+                    "token": t["symbol"],
+                    "sector": t["sector"],
+                    "address": t["address"],
+                    "price_market": m.get("current_price"),
+                    "market_cap": cap,
+                    "fdv": fdv,
+                    "circ_ratio": cap / fdv if cap and fdv else None,
+                    "volume_24h": m.get("total_volume"),
+                    "liquidity_usd": fetch_liquidity(t["address"]),
+                    "tvl": fetch_tvl(t["llama_slug"]),
+                    "fees_annual": fetch_fees_year(t["llama_slug"]),
+                    "treasury_usd": treasury,
+                }
+            )
+
+    df = pd.DataFrame(rows)
+    path = raw_dir / f"snapshot_{today}.csv"
+    df.to_csv(path, index=False)
+    print("Đã lưu", path)
+    return path
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Thu thập dữ liệu thị trường token theo ngày")
+    parser.add_argument("--mock", action="store_true", help="Dùng dữ liệu mẫu thay vì gọi API")
+    args = parser.parse_args()
+    collect_snapshot(use_mock=args.mock)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Thu thập dữ liệu thị trường token")
-    parser.add_argument("--mock", action="store_true", help="Dùng dữ liệu mẫu thay vì gọi API")
-    parser.add_argument("--days", type=int, default=365)
-    args = parser.parse_args()
-    collect_market_data(use_mock=args.mock, days=args.days)
+    main()

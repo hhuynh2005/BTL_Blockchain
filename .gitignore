@@ -50,11 +50,3 @@ typechain-types/
 # OS
 .DS_Store
 Thumbs.db
-
-# Du lieu sinh ra boi collect.py / valuation.py (giu lai data/tokens.csv)
-data/raw/
-data/market_data.csv
-data/results.csv
-data/history.csv
-data/evaluation.csv
-data/tx_log.csv

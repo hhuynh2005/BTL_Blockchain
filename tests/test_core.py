@@ -1,96 +1,95 @@
-"""Unit test: thu thập/tiền xử lý, bốn mô hình định giá, sai số, publish."""
+"""Unit test kiểm thử toàn bộ flow theo báo cáo: collect -> valuation -> publish."""
 
-import numpy as np
 import pandas as pd
 import pytest
 
-from collect import collect_market_data, preprocess, sample_token
+from collect import collect_snapshot
 from publish import publish_valuations, to_onchain_value
-from valuation import (
-    calibrate_weights, classify_signal, compute_history, evaluate, model_comps,
-    model_income, model_metcalfe, model_nvt, run_valuation, MODELS,
-)
+from valuation import COLUMNS, risk_flag, valuate
 
 
-def _const_frame(sym="A", n=120, mcap=1000.0, supply=10.0, txv=100.0, addr=10.0, fees=1.0, tvl=100.0):
-    return pd.DataFrame(
-        {
-            "date": pd.date_range("2026-01-01", periods=n).strftime("%Y-%m-%d"),
-            "symbol": sym, "price_usd": mcap / supply, "market_cap": mcap, "volume_24h": mcap * 0.05,
-            "circulating_supply": supply, "active_addresses": addr, "tx_value_usd": txv, "fees_usd": fees, "tvl": tvl,
-        }
+def test_collect_valuation_publish_pipeline(tmp_path):
+    raw_dir = tmp_path / "raw"
+    results_csv = tmp_path / "results.csv"
+
+    snap_path = collect_snapshot(raw_dir=raw_dir, use_mock=True)
+    assert snap_path.exists()
+
+    snap_df = pd.read_csv(snap_path)
+    assert len(snap_df) == 7
+    assert {
+        "date", "token", "sector", "address", "price_market", "market_cap",
+        "fdv", "circ_ratio", "volume_24h", "liquidity_usd", "tvl",
+        "fees_annual", "treasury_usd",
+    } <= set(snap_df.columns)
+
+    res = valuate(snap_df)
+    assert list(res.columns) == COLUMNS
+    assert len(res) == 7
+    assert (res["price_fair"] > 0).all()
+    assert set(res["verdict"]) <= {"Định giá thấp", "Hợp lý", "Định giá cao", "Không đủ dữ liệu"}
+    res.to_csv(results_csv, index=False)
+
+    dry = publish_valuations(results_path=results_csv, token_symbol="UNI", dry_run=True)
+    assert len(dry) == 1
+    assert dry.iloc[0]["token"] == "UNI"
+    assert dry.iloc[0]["onchain_value"] == to_onchain_value(dry.iloc[0]["price_fair"])
+
+
+def test_tkx_example_from_report_section_4_2_5():
+    """Kiểm chứng đúng ví dụ số token TKX trong Bảng 4.4 của báo cáo."""
+    # 3 token so sánh cùng ngành DEX:
+    # MC/TVL = 0.9, 1.2, 1.6 -> trung vị = 1.2
+    # P/F    = 18, 22, 30    -> trung vị = 22
+    df = pd.DataFrame(
+        [
+            {
+                "token": "P1", "sector": "DEX", "address": "0x1",
+                "price_market": 1.0, "market_cap": 90_000_000.0, "fdv": 100_000_000.0,
+                "circ_ratio": 0.9, "volume_24h": 5_000_000.0, "liquidity_usd": 5_000_000.0,
+                "tvl": 100_000_000.0, "fees_annual": 5_000_000.0, "treasury_usd": None,
+            },
+            {
+                "token": "P2", "sector": "DEX", "address": "0x2",
+                "price_market": 1.0, "market_cap": 120_000_000.0, "fdv": 150_000_000.0,
+                "circ_ratio": 0.8, "volume_24h": 6_000_000.0, "liquidity_usd": 6_000_000.0,
+                "tvl": 100_000_000.0, "fees_annual": 120_000_000.0 / 22.0, "treasury_usd": None,
+            },
+            {
+                "token": "P3", "sector": "DEX", "address": "0x3",
+                "price_market": 1.0, "market_cap": 160_000_000.0, "fdv": 200_000_000.0,
+                "circ_ratio": 0.8, "volume_24h": 8_000_000.0, "liquidity_usd": 8_000_000.0,
+                "tvl": 100_000_000.0, "fees_annual": 160_000_000.0 / 30.0, "treasury_usd": None,
+            },
+            {
+                "token": "TKX", "sector": "DEX", "address": "0x4",
+                "price_market": 0.50, "market_cap": 50_000_000.0, "fdv": 50_000_000.0 / 0.45,
+                "circ_ratio": 0.45, "volume_24h": 4_000_000.0, "liquidity_usd": 6_000_000.0,
+                "tvl": 45_000_000.0, "fees_annual": 3_200_000.0, "treasury_usd": 30_000_000.0,
+            },
+        ]
     )
 
+    res = valuate(df)
+    tkx = res[res["token"] == "TKX"].iloc[0]
 
-def test_pipeline_end_to_end(tmp_path):
-    market, results = tmp_path / "m.csv", tmp_path / "r.csv"
-    df = collect_market_data(out_path=market, raw_dir=tmp_path / "raw", use_mock=True, days=200)
-    assert set(df["symbol"]) == {"BTC", "ETH", "SOL"}
-    assert (tmp_path / "raw" / "BTC.csv").exists()
-
-    res = run_valuation(data_path=market, out_path=results, history_path=tmp_path / "h.csv", eval_path=tmp_path / "e.csv")
-    assert len(res) == 3 and (res["fair_price"] > 0).all()
-    ev = pd.read_csv(tmp_path / "e.csv")
-    assert {"mae", "rmse", "mape_pct"} <= set(ev.columns)
-
-    dry = publish_valuations(results_path=results, token_symbol="ETH", dry_run=True)
-    assert len(dry) == 1 and dry.iloc[0]["onchain_value"] == to_onchain_value(dry.iloc[0]["fair_price_usd"])
+    assert tkx["model_comparable"] == pytest.approx(0.540, abs=1e-4)
+    assert tkx["model_pf"] == pytest.approx(0.704, abs=1e-4)
+    assert tkx["price_fair"] == pytest.approx(0.622, abs=1e-4)
+    assert tkx["deviation"] == pytest.approx(0.244, abs=1e-4)
+    assert tkx["verdict"] == "Định giá thấp"
+    assert tkx["treasury_flag"] == "Treasury thấp"
+    assert tkx["risk_flag"] == "OK"
 
 
-def test_nvt_and_metcalfe_reproduce_price_when_ratios_constant():
-    g = _const_frame()
-    assert model_nvt(g).dropna().iloc[-1] == pytest.approx(100.0)       # mcap/supply
-    assert model_metcalfe(g).dropna().iloc[-1] == pytest.approx(100.0)
+def test_risk_flags_and_missing_fees():
+    # Trường hợp thiếu dữ liệu và phí <= 0 -> bỏ qua P/F, dùng MC/TVL
+    r_missing = pd.Series({"volume_24h": None, "liquidity_usd": 100.0, "circ_ratio": 0.5, "market_cap": 1000.0})
+    assert risk_flag(r_missing) == "thiếu dữ liệu"
 
+    r_risky = pd.Series({"volume_24h": 1.0, "liquidity_usd": 5.0, "circ_ratio": 0.2, "market_cap": 1000.0})
+    assert risk_flag(r_risky) == "khối lượng bất thường; thanh khoản thấp; cung lưu hành thấp"
 
-def test_income_model_perpetuity():
-    g = _const_frame(fees=10.0, supply=10.0)
-    # 10*365/(0.15-0.05)/10 = 3650
-    assert model_income(g).dropna().iloc[-1] == pytest.approx(3650.0)
-
-
-def test_comps_is_leave_one_out():
-    a = _const_frame("A", tvl=100.0)   # MC/TVL = 10
-    b = _const_frame("B", tvl=500.0)   # MC/TVL = 2
-    c = _const_frame("C", tvl=250.0)   # MC/TVL = 4
-    panel = pd.concat([a, b, c], ignore_index=True)
-    p = model_comps(panel)
-    # A: peers B,C -> median 3 -> 3*100/10 = 30 ; token không tự nằm trong chuẩn của chính nó
-    assert p[panel["symbol"] == "A"].iloc[0] == pytest.approx(30.0)
-
-
-def test_single_token_has_no_comps():
-    assert model_comps(_const_frame("A")).isna().all()
-
-
-def test_weights_sum_to_one_and_favor_accurate_model():
-    hist, weights, split = compute_history(pd.concat([sample_token(s, 200) for s in ("BTC", "ETH", "SOL")]))
-    assert sum(weights.values()) == pytest.approx(1.0)
-    assert set(weights) == set(MODELS)
-    assert evaluate(hist, split)["symbol"].nunique() == 3
-
-
-def test_calibrate_equal_weights_when_no_data():
-    hist = pd.DataFrame({"date": ["2026-01-01"], "price_usd": [1.0], **{f"p_{m}": [np.nan] for m in MODELS}})
-    assert calibrate_weights(hist, "2026-02-01") == {m: 0.25 for m in MODELS}
-
-
-def test_preprocess_dedup_outlier_and_gaps():
-    df = _const_frame(n=30)
-    df = pd.concat([df, df.iloc[[5]]])              # trùng
-    df.loc[df.index[10], "price_usd"] = 1e9          # ngoại lệ
-    df = df.drop(df.index[20])                        # thiếu ngày
-    out = preprocess(df)
-    assert out["date"].is_unique and len(out) == 30
-    assert out["price_usd"].max() == pytest.approx(100.0)
-
-
-def test_signal_and_scaling():
-    assert classify_signal(15.0) == "Undervalued"
-    assert classify_signal(-15.0) == "Overvalued"
-    assert classify_signal(5.0) == "Fair"
-    assert classify_signal(float("nan")) == "N/A"
-    assert to_onchain_value(8.25) == 825_000_000
-    for bad in (0.0, float("nan")):
-        with pytest.raises(ValueError):
-            to_onchain_value(bad)
+    assert to_onchain_value(0.622) == 62_200_000
+    with pytest.raises(ValueError):
+        to_onchain_value(0.0)

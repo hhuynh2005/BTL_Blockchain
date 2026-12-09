@@ -1,5 +1,5 @@
 """
-Ghi kết quả định giá từ data/results.csv lên Smart Contract TokenValuation.sol trên Sepolia (Nam Khánh phụ trách).
+Ghi kết quả định giá từ results.csv lên Smart Contract TokenValuation.sol trên Sepolia (Nam Khánh phụ trách).
 
 Biến môi trường cần có trong .env:
     RPC_URL                  : Endpoint Sepolia RPC (Alchemy/Infura)
@@ -28,7 +28,7 @@ except ImportError:  # pragma: no cover - tùy chọn nếu chưa cài python-do
         return False
 
 ROOT = Path(__file__).resolve().parent
-RESULTS_PATH = ROOT / "data" / "results.csv"
+RESULTS_PATH = ROOT / "results.csv"
 TX_LOG_PATH = ROOT / "data" / "tx_log.csv"
 
 SEPOLIA_CHAIN_ID = 11155111
@@ -70,19 +70,19 @@ def publish_valuations(
     if not results_path.exists():
         raise FileNotFoundError(f"Chưa có {results_path}. Hãy chạy 'python valuation.py' trước.")
 
-    df = pd.read_csv(results_path).dropna(subset=["fair_price", "reference_address"])
+    df = pd.read_csv(results_path).dropna(subset=["price_fair", "address"])
     if token_symbol:
-        df = df[df["symbol"].str.upper() == token_symbol.upper()]
+        df = df[df["token"].str.upper() == token_symbol.upper()]
     if df.empty:
         raise ValueError("Không có token phù hợp để publish.")
 
     if dry_run:
         rows = [
             {
-                "symbol": r["symbol"],
-                "token_address": str(r["reference_address"]),
-                "fair_price_usd": float(r["fair_price"]),
-                "onchain_value": to_onchain_value(r["fair_price"]),
+                "token": r["token"],
+                "address": str(r["address"]),
+                "price_fair": float(r["price_fair"]),
+                "onchain_value": to_onchain_value(r["price_fair"]),
                 "tx_hash": "DRY_RUN",
                 "status": "simulated",
             }
@@ -113,8 +113,8 @@ def publish_valuations(
 
     rows = []
     for _, r in df.iterrows():
-        token_addr = Web3.to_checksum_address(r["reference_address"])
-        value = to_onchain_value(r["fair_price"])
+        token_addr = Web3.to_checksum_address(r["address"])
+        value = to_onchain_value(r["price_fair"])
 
         tx = contract.functions.setValuation(token_addr, value).build_transaction(
             {"from": acct.address, "nonce": nonce, "chainId": SEPOLIA_CHAIN_ID}
@@ -126,12 +126,12 @@ def publish_valuations(
 
         tx_hex = Web3.to_hex(tx_hash)
         status = "confirmed" if receipt.status == 1 and stored_value == value else "failed"
-        print(f"[publish] {r['symbol']}: value={value} | tx={tx_hex} | status={status}")
+        print(f"[publish] {r['token']}: value={value} | tx={tx_hex} | status={status}")
         rows.append(
             {
-                "symbol": r["symbol"],
-                "token_address": token_addr,
-                "fair_price_usd": float(r["fair_price"]),
+                "token": r["token"],
+                "address": token_addr,
+                "price_fair": float(r["price_fair"]),
                 "onchain_value": value,
                 "tx_hash": tx_hex,
                 "status": status,
@@ -142,7 +142,6 @@ def publish_valuations(
     out = pd.DataFrame(rows)
     out["published_at"] = pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d %H:%M:%S")
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    # Nối thêm vào lịch sử thay vì ghi đè
     out.to_csv(log_path, mode="a", header=not log_path.exists(), index=False)
     print(f"[publish] Đã lưu log giao dịch -> {log_path}")
     return out
