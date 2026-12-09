@@ -103,3 +103,22 @@ def test_update_treasury_mock(tmp_path):
     ).to_csv(tokens_csv, index=False)
     out = update_treasury_data(tokens_path=tokens_csv, raw_dir=raw_dir, use_mock=True)
     assert out.iloc[0]["treasury_usd"] == pytest.approx(9_347_956.0)
+
+
+def test_update_treasury_keeps_old_value_when_api_fails(tmp_path, monkeypatch):
+    import treasury
+
+    tokens_csv = tmp_path / "tokens.csv"
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir()
+    pd.DataFrame(
+        [
+            {"symbol": "BAL", "sector": "DEX", "gecko_id": "balancer", "llama_slug": "balancer", "address": "0x1", "treasury_usd": 9_347_955.64},
+            {"symbol": "MKR", "sector": "Cho vay", "gecko_id": "maker", "llama_slug": "makerdao", "address": "0x2", "treasury_usd": None},
+        ]
+    ).to_csv(tokens_csv, index=False)
+    monkeypatch.setattr(treasury, "fetch_treasury_usd", lambda slug: None)  # giả lập API lỗi
+
+    out = treasury.update_treasury_data(tokens_path=tokens_csv, raw_dir=raw_dir, use_mock=False)
+    assert out.loc[out["symbol"] == "BAL", "treasury_usd"].iloc[0] == pytest.approx(9_347_955.64)
+    assert pd.isna(out.loc[out["symbol"] == "MKR", "treasury_usd"].iloc[0])

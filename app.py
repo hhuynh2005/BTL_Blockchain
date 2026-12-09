@@ -26,7 +26,7 @@ RAW_DIR = ROOT / "data" / "raw"
 RESULTS_PATH = ROOT / "results.csv"
 TX_LOG_PATH = ROOT / "data" / "tx_log.csv"
 RPC_URL = os.getenv("RPC_URL", "")
-CONTRACT_ADDRESS = os.getenv("SEPOLIA_CONTRACT_ADDRESS", "0x71C2E63B484e557297e68A7836376cFE94f06B0F")
+CONTRACT_ADDRESS = os.getenv("SEPOLIA_CONTRACT_ADDRESS", "")
 
 st.set_page_config(page_title="Định giá Token - Đề tài R", page_icon="🪙", layout="wide")
 st.title("🪙 Công cụ Định giá Token Dựa trên Dữ liệu Thị trường")
@@ -164,7 +164,7 @@ onchain_val = int(round(float(fair_val) * 1e8)) if fair_val is not None else 0
 st.code(
     "\n".join(
         [
-            f"Contract Address : {CONTRACT_ADDRESS}",
+            f"Contract Address : {CONTRACT_ADDRESS or '(chưa deploy / chưa cấu hình SEPOLIA_CONTRACT_ADDRESS)'}",
             "Network          : Ethereum Sepolia (chainId 11155111)",
             f"Token Address    : {row['address']}",
             f"Fair Value (USD) : {fair_val:.4f}" if fair_val is not None else "Fair Value (USD) : N/A",
@@ -174,7 +174,10 @@ st.code(
     ),
     language="text",
 )
-st.markdown(f"[Xem contract trên Sepolia Etherscan](https://sepolia.etherscan.io/address/{CONTRACT_ADDRESS})")
+if CONTRACT_ADDRESS:
+    st.markdown(f"[Xem contract trên Sepolia Etherscan](https://sepolia.etherscan.io/address/{CONTRACT_ADDRESS})")
+else:
+    st.info("Chưa cấu hình SEPOLIA_CONTRACT_ADDRESS trong .env (contract chưa được deploy).")
 
 if st.button("🔍 Đọc giá từ Smart Contract (getValuation)"):
     chain_usd, updated_ts, status_msg = read_onchain_valuation(str(row["address"]))
