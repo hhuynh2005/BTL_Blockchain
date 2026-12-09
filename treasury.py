@@ -77,6 +77,8 @@ def update_treasury_data(
 ) -> pd.DataFrame:
     """Cập nhật cột treasury_usd vào data/tokens.csv và file snapshot mới nhất (nếu có)."""
     tokens_df = pd.read_csv(tokens_path)
+    if "treasury_usd" not in tokens_df:
+        tokens_df["treasury_usd"] = None
     treasury_map: Dict[str, Optional[float]] = {}
 
     for _, row in tokens_df.iterrows():
@@ -85,6 +87,11 @@ def update_treasury_data(
             val = MOCK_TREASURY_USD.get(sym)
         else:
             val = fetch_treasury_usd(str(row["llama_slug"]))
+        if val is None and not use_mock:
+            # API lỗi hoặc không có dữ liệu: giữ giá trị cũ thay vì xóa trắng
+            old = row["treasury_usd"]
+            val = float(old) if pd.notna(old) else None
+            print(f"[treasury] {sym}: không lấy được từ API, giữ giá trị cũ ({val})")
         treasury_map[sym] = round(val, 2) if val is not None else None
 
     tokens_df["treasury_usd"] = tokens_df["symbol"].map(treasury_map)
