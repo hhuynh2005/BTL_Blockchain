@@ -1,0 +1,45 @@
+# Thu thập ảnh chụp dữ liệu thị trường mỗi ngày lúc 00:00 UTC (Mục 3.1, Bảng 3.5 của báo cáo)
+# và lưu dữ liệu thô vào data/raw/. Chỉ commit data/raw/, không đổi results.csv đã dùng cho Chương 5.
+# Lưu ý: GitHub chỉ chạy lịch trên nhánh mặc định (main) và có thể trễ vài phút khi tải cao.
+name: Thu thập dữ liệu hằng ngày
+
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cài thư viện thu thập
+        run: pip install "pandas>=2.0.0" "requests>=2.31.0"
+
+      - name: Thu thập ảnh chụp dữ liệu
+        run: python collect.py
+
+      - name: Commit dữ liệu thô
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898573+github-actions[bot]@users.noreply.github.com"
+          git add data/raw
+          if git diff --cached --quiet; then
+            echo "Không có dữ liệu mới."
+          else
+            git commit -m "data: anh chup du lieu $(date -u +%Y-%m-%d)"
+            git push
+          fi

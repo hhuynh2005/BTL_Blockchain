@@ -12,7 +12,7 @@
 | Thành viên | Vai trò chính | File phụ trách | Luồng dữ liệu / Chức năng |
 |---|---|---|---|
 | **Nguyễn Văn Huỳnh** | Code lõi (dữ liệu & mô hình) + Quản lý repo | `data/tokens.csv`, `collect.py`, `valuation.py`, `README.md` | Thu thập API (CoinGecko, DefiLlama, GeckoTerminal), tính `MC/TVL`, `P/F`, cờ rủi ro, xuất `results.csv` |
-| **Ngô Đức Nam Khánh** | Code smart contract & giao diện | `contract/TokenValuation.sol`, `publish.py`, `app.py` | Smart contract trên Sepolia, ghi/đọc `setValuation`/`getValuation`, giao diện Streamlit |
+| **Ngô Đức Nam Khánh** | Code smart contract & giao diện | `contract/TokenValuation.sol`, `deploy.py`, `publish.py`, `app.py`, `tests/test_contract.py` | Smart contract trên Sepolia (biên dịch, deploy, kiểm thử), ghi/đọc `setValuation`/`getValuation`, giao diện Streamlit |
 | **Nguyễn Đình Kha** | Phân tích + Bổ trợ đầu vào & kiểm thử | `treasury.py`, `tests/test_valuation_rules.py` | Lấy giá trị Treasury thanh khoản (loại trừ `OwnTokens`), kiểm thử các luật định giá & edge cases |
 | **Lê Tuấn Khanh** | Phân tích + Đánh giá sai số & biểu đồ | `evaluate.py`, `charts.py` | Tính `MAE`, `RMSE`, `MAPE`, `MdAPE` theo mô hình/ngành (`reports/eval_summary.csv`) và xuất biểu đồ EDA/Chương 5 |
 
@@ -34,24 +34,30 @@
 │   ├── tokens.csv                  # Danh sách 7 token (DEX, Cho vay), địa chỉ ERC-20, treasury_usd
 │   ├── raw/
 │   │   ├── YYYY-MM-DD/coingecko.json   # Cache phản hồi CoinGecko theo ngày
-│   │   └── snapshot_YYYY-MM-DD.csv     # Ảnh chụp dữ liệu thô theo ngày
+│   │   └── snapshot_YYYY-MM-DD.csv     # Ảnh chụp dữ liệu thô theo ngày (tự thu thập 00:00 UTC)
+│   ├── deploy_log.csv              # Địa chỉ contract & hash giao dịch deploy (sinh bởi deploy.py)
 │   └── tx_log.csv                  # Lịch sử giao dịch ghi lên Sepolia (sinh bởi publish.py)
 ├── results.csv                     # Kết quả định giá, kết luận và cờ cảnh báo (18 cột)
 ├── reports/
 │   ├── eval_summary.csv            # Bảng tổng hợp MAE, RMSE, MAPE, MdAPE (sinh bởi evaluate.py)
 │   └── figures/                    # Biểu đồ EDA & Chương 5 (sinh bởi charts.py)
 ├── contract/
-│   └── TokenValuation.sol          # Smart contract lưu giá trị hợp lý trên Ethereum Sepolia
+│   ├── TokenValuation.sol          # Smart contract lưu giá trị hợp lý trên Ethereum Sepolia
+│   └── TokenValuation.json         # ABI + bytecode đã biên dịch (solc 0.8.20, sinh bởi deploy.py --compile)
+├── .github/workflows/
+│   └── daily-collect.yml           # Tự chạy collect.py lúc 00:00 UTC mỗi ngày, lưu vào data/raw/
 ├── collect.py                      # Thu thập CoinGecko, DefiLlama & GeckoTerminal (Huỳnh)
 ├── treasury.py                     # Thu thập Treasury thanh khoản từ DefiLlama (Kha)
 ├── valuation.py                    # Định giá MC/TVL, P/F, Treasury & risk_flag (Huỳnh)
 ├── evaluate.py                     # Tính bảng sai số MAE, RMSE, MAPE, MdAPE (Khanh)
 ├── charts.py                       # Vẽ biểu đồ phân tích EDA & Chương 5 (Khanh)
+├── deploy.py                       # Biên dịch & deploy TokenValuation.sol lên Sepolia (Nam Khánh)
 ├── publish.py                      # Ghi kết quả định giá lên Sepolia Testnet (Nam Khánh)
 ├── app.py                          # Giao diện Streamlit hiển thị & kiểm tra chuỗi (Nam Khánh)
 ├── tests/
 │   ├── test_core.py                # Kiểm thử pipeline chính & ví dụ TKX (Huỳnh)
-│   └── test_valuation_rules.py     # Kiểm thử luật định giá, Treasury & đánh giá (Kha)
+│   ├── test_valuation_rules.py     # Kiểm thử luật định giá, Treasury & đánh giá (Kha)
+│   └── test_contract.py            # Kiểm thử smart contract trên EVM cục bộ (Nam Khánh)
 ├── requirements.txt
 └── .env.example
 ```
@@ -62,8 +68,15 @@
 
 ```bash
 pip install -r requirements.txt
-cp .env.example .env   # Điền RPC_URL, PRIVATE_KEY, SEPOLIA_CONTRACT_ADDRESS nếu ghi lên Sepolia
+cp .env.example .env   # Điền RPC_URL, PRIVATE_KEY (ví Sepolia có testnet ETH); SEPOLIA_CONTRACT_ADDRESS điền sau khi deploy
 ```
+
+### Thu thập tự động hằng ngày
+
+Workflow `.github/workflows/daily-collect.yml` chạy `collect.py` lúc **00:00 UTC** mỗi ngày trên GitHub Actions và commit
+ảnh chụp mới vào `data/raw/` (không thay đổi `results.csv` của Chương 5). Lịch chỉ chạy trên nhánh `main`; có thể chạy tay
+trong tab *Actions → Thu thập dữ liệu hằng ngày → Run workflow*. Chạy trên máy cá nhân thì dùng cron tương đương:
+`0 0 * * * cd /đường/dẫn/BTL_Blockchain && python collect.py` (đặt `TZ=UTC`).
 
 ---
 
@@ -83,11 +96,16 @@ python valuation.py
 python evaluate.py
 python charts.py
 
-# Bước 5: Kiểm tra thử hoặc ghi kết quả lên Sepolia Testnet
+# Bước 5: Deploy smart contract (một lần), rồi điền địa chỉ in ra vào SEPOLIA_CONTRACT_ADDRESS trong .env
+python deploy.py --local     # Thử trên EVM cục bộ, không tốn ETH
+python deploy.py             # Deploy lên Sepolia, lưu địa chỉ & hash vào data/deploy_log.csv
+# (Sửa contract/TokenValuation.sol thì biên dịch lại: python deploy.py --compile, cần Node.js)
+
+# Bước 6: Kiểm tra thử hoặc ghi kết quả lên Sepolia Testnet
 python publish.py --dry-run
 python publish.py --token UNI
 
-# Bước 6: Mở giao diện dashboard
+# Bước 7: Mở giao diện dashboard
 streamlit run app.py
 ```
 

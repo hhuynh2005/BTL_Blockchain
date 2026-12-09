@@ -93,3 +93,34 @@ def test_risk_flags_and_missing_fees():
     assert to_onchain_value(0.622) == 62_200_000
     with pytest.raises(ValueError):
         to_onchain_value(0.0)
+
+
+def test_get_json_spacing_and_retries(monkeypatch):
+    """Mục 3.3: nghỉ 2,5 giây giữa hai lần gọi API và thử lại tối đa ba lần khi lỗi."""
+    import collect
+
+    clock = {"t": 1000.0}
+    calls = []
+    monkeypatch.setattr(collect.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(collect.time, "sleep", lambda s: clock.__setitem__("t", clock["t"] + s))
+    monkeypatch.setattr(collect, "_last_call", 0.0)
+
+    class Resp:
+        def __init__(self, code):
+            self.status_code = code
+
+        def json(self):
+            return {"ok": True}
+
+    def fake_get(url, **kwargs):
+        calls.append(clock["t"])
+        return Resp(429 if url.endswith("fail") else 200)
+
+    monkeypatch.setattr(collect.requests, "get", fake_get)
+
+    assert collect.get_json("https://x/ok") == {"ok": True}
+    assert collect.get_json("https://x/ok") == {"ok": True}
+    assert collect.get_json("https://x/fail") is None
+    assert len(calls) == 2 + 3  # 2 lần thành công + 3 lần thử khi lỗi
+    gaps = [b - a for a, b in zip(calls, calls[1:])]
+    assert min(gaps) >= collect.PAUSE

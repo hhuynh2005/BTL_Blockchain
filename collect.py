@@ -71,9 +71,22 @@ MOCK_SNAPSHOT: Dict[str, Dict[str, Optional[float]]] = {
 }
 
 
+_last_call = 0.0  # thời điểm (monotonic) của lần gọi API gần nhất
+
+
+def _throttle() -> None:
+    """Bảo đảm hai lần gọi API liên tiếp cách nhau ít nhất PAUSE giây."""
+    global _last_call
+    wait = PAUSE - (time.monotonic() - _last_call)
+    if wait > 0:
+        time.sleep(wait)
+    _last_call = time.monotonic()
+
+
 def get_json(url: str, params: Optional[dict] = None, retries: int = 3):
-    """Gọi HTTP GET trả về JSON, có thử lại khi gặp lỗi hoặc giới hạn tốc độ."""
+    """Gọi HTTP GET trả về JSON; nghỉ PAUSE giây giữa hai lần gọi, thử lại tối đa `retries` lần khi lỗi."""
     for i in range(retries):
+        _throttle()
         try:
             r = requests.get(
                 url,
@@ -83,9 +96,9 @@ def get_json(url: str, params: Optional[dict] = None, retries: int = 3):
             )
             if r.status_code == 200:
                 return r.json()
-        except requests.RequestException:
+        except (requests.RequestException, ValueError):
             pass
-        time.sleep(PAUSE * (i + 1))
+        time.sleep(PAUSE * i)  # lùi thêm khi lỗi liên tiếp (vd. HTTP 429)
     return None
 
 
@@ -172,7 +185,6 @@ def collect_snapshot(
 
         for _, t in tokens.iterrows():
             m = markets.get(t["gecko_id"], {})
-            time.sleep(PAUSE)
             cap, fdv = m.get("market_cap"), m.get("fully_diluted_valuation")
             treasury = t["treasury_usd"] if pd.notna(t.get("treasury_usd")) else None
             rows.append(
