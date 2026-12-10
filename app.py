@@ -194,17 +194,17 @@ data_origin_label = "Dữ liệu thật (API)" if (RAW_DIR / snap_date / "coinge
 st.markdown(
     f"""
     <div class="hero-card" translate="no">
-        <div class="hero-title">🪙 Công cụ Định giá Token Dựa trên Dữ liệu Thị trường &amp; On-Chain</div>
+        <div class="hero-title">Công cụ Định giá Token Dựa trên Dữ liệu Thị trường &amp; On-Chain</div>
         <p class="hero-sub">
             Môn: <b>Chuỗi khối và công nghệ sổ cái phân tán (65KTPM)</b> &nbsp;|&nbsp;
             Đề tài R &nbsp;|&nbsp; Nhóm: <b>Nguyễn Văn Huỳnh, Ngô Đức Nam Khánh, Nguyễn Đình Kha, Lê Tuấn Khanh</b>
         </p>
         <div>
-            <span class="pill">📅 Dữ liệu ngày: {snap_date} ({snapshot_name or 'results.csv'})</span>
-            <span class="pill">🌐 Nguồn: {data_origin_label}</span>
-            <span class="pill">🧮 Mô hình: MC/TVL &amp; P/F (±{int(THRESHOLD * 100)}%)</span>
-            <span class="pill">✅ Đủ dữ liệu: {valid_count}/{len(results)} token</span>
-            <span class="pill">⛓️ Mạng đích: Ethereum Sepolia</span>
+            <span class="pill">Dữ liệu ngày: {snap_date} ({snapshot_name or 'results.csv'})</span>
+            <span class="pill">Nguồn: {data_origin_label}</span>
+            <span class="pill">Mô hình: MC/TVL &amp; P/F (±{int(THRESHOLD * 100)}%)</span>
+            <span class="pill">Đủ dữ liệu: {valid_count}/{len(results)} token</span>
+            <span class="pill">Mạng đích: Ethereum Sepolia</span>
         </div>
     </div>
     """,
@@ -213,7 +213,7 @@ st.markdown(
 
 # Sidebar ----------------------------------------------------------------------
 with st.sidebar:
-    st.header("⚙️ Điều khiển & Bộ lọc")
+    st.header("Điều khiển & Bộ lọc")
     sector_options = ["Tất cả"] + sorted(results["sector"].dropna().unique().tolist())
     selected_sector = st.selectbox("Lọc theo ngành:", sector_options, index=0)
 
@@ -229,7 +229,7 @@ with st.sidebar:
             snap_row = matched.iloc[0]
 
     st.divider()
-    st.subheader(f"📌 Hồ sơ {symbol}")
+    st.subheader(f"Hồ sơ {symbol}")
     st.markdown(f"- **Ngành:** `{row['sector']}`")
     st.markdown(f"- **Vốn hóa:** {format_usd_compact(row['market_cap'])}")
     st.markdown(f"- **TVL:** {format_usd_compact(row['tvl'])}")
@@ -241,15 +241,15 @@ with st.sidebar:
     st.code(str(row["address"]), language="text")
 
     st.divider()
-    st.subheader("🔄 Cập nhật dữ liệu")
+    st.subheader("Cập nhật dữ liệu")
     col_b1, col_b2 = st.columns(2)
     with col_b1:
-        if st.button("🌐 API thật", width="stretch"):
+        if st.button("API thật", width="stretch"):
             with st.spinner("Đang gọi CoinGecko, DefiLlama, GeckoTerminal..."):
                 refresh_pipeline(use_mock=False)
             st.rerun()
     with col_b2:
-        if st.button("🧪 Dữ liệu mẫu", width="stretch"):
+        if st.button("Dữ liệu mẫu", width="stretch"):
             with st.spinner("Đang tạo dữ liệu mẫu..."):
                 refresh_pipeline(use_mock=True)
             st.rerun()
@@ -267,11 +267,11 @@ with st.sidebar:
 # Tabs -------------------------------------------------------------------------
 tab1, tab2, tab3, tab4, tab5 = st.tabs(
     [
-        "📊 Tổng quan Định giá",
-        "📈 Sai số & Rủi ro (Ch.5)",
-        "🔍 Khám phá Dữ liệu (EDA)",
-        "⛓️ Smart Contract Sepolia",
-        "📑 Kiến trúc & Thuyết trình",
+        "Tổng quan Định giá",
+        "Sai số & Rủi ro (Ch.5)",
+        "Khám phá Dữ liệu (EDA)",
+        "Smart Contract Sepolia",
+        "Kiến trúc & Thuyết trình",
     ]
 )
 
@@ -280,10 +280,10 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs(
 # ==============================================================================
 with tab1:
     verdict_badge = {
-        "Định giá thấp": "🟢 Định giá thấp",
-        "Định giá cao": "🔴 Định giá cao",
-        "Hợp lý": "🔵 Hợp lý",
-        "Không đủ dữ liệu": "⚪ Không đủ dữ liệu",
+        "Định giá thấp": "Định giá thấp",
+        "Định giá cao": "Định giá cao",
+        "Hợp lý": "Hợp lý",
+        "Không đủ dữ liệu": "Không đủ dữ liệu",
     }.get(str(row["verdict"]), str(row["verdict"]))
 
     dev_pct = float(row["deviation"]) * 100.0 if pd.notna(row["deviation"]) else None
@@ -391,7 +391,7 @@ with tab1:
                 f"để tính trung vị chuẩn (ví dụ MKR có `market_cap = 0`)."
             )
 
-    st.subheader("📋 Bảng tổng hợp kết quả định giá (`results.csv`)")
+    st.subheader("Bảng tổng hợp kết quả định giá (`results.csv`)")
     display_cols = [
         "token", "sector", "price_market", "model_comparable", "model_pf",
         "price_fair", "deviation", "verdict", "treasury_flag", "risk_flag",
@@ -414,7 +414,7 @@ with tab1:
     )
     st.dataframe(styled_df, width="stretch")
     st.download_button(
-        "⬇️ Tải kết quả định giá (results.csv)",
+        "Tải kết quả định giá (results.csv)",
         results.to_csv(index=False).encode("utf-8"),
         file_name="results.csv",
         mime="text/csv",
@@ -513,7 +513,7 @@ with tab3:
         st.markdown(f"**Dữ liệu thô từ ảnh chụp `{snapshot_name}`**")
         st.dataframe(snapshot_df, width="stretch")
         st.download_button(
-            f"⬇️ Tải {snapshot_name}",
+            f"Tải {snapshot_name}",
             snapshot_df.to_csv(index=False).encode("utf-8"),
             file_name=snapshot_name,
             mime="text/csv",
@@ -523,7 +523,7 @@ with tab3:
 # TAB 4: SMART CONTRACT SEPOLIA
 # ==============================================================================
 with tab4:
-    st.subheader("⛓️ Tích hợp Smart Contract trên Ethereum Sepolia")
+    st.subheader("Tích hợp Smart Contract trên Ethereum Sepolia")
     sc_left, sc_right = st.columns([1.2, 1])
 
     onchain_val = int(round(fair_val * 1e8)) if fair_val is not None else 0
@@ -543,11 +543,11 @@ with tab4:
             language="text",
         )
         if CONTRACT_ADDRESS:
-            st.markdown(f"🔗 [Xem hợp đồng trên Sepolia Etherscan](https://sepolia.etherscan.io/address/{CONTRACT_ADDRESS})")
+            st.markdown(f"[Xem hợp đồng trên Sepolia Etherscan](https://sepolia.etherscan.io/address/{CONTRACT_ADDRESS})")
         else:
             st.info("Chưa cấu hình `SEPOLIA_CONTRACT_ADDRESS` trong `.env` (contract chưa được deploy lên testnet).")
 
-        if st.button(f"🔍 Đọc giá on-chain cho {symbol} (getValuation)"):
+        if st.button(f"Đọc giá on-chain cho {symbol} (getValuation)"):
             chain_usd, updated_ts, status_msg = read_onchain_valuation(str(row["address"]))
             if chain_usd is not None:
                 st.success(f"Giá on-chain của {symbol}: **${chain_usd:,.4f} USD** (updatedAt={updated_ts})")
@@ -556,7 +556,7 @@ with tab4:
 
     with sc_right:
         st.markdown("**Mô phỏng chuẩn hóa dữ liệu đẩy lên chuỗi (`publish.py --dry-run`)**")
-        if st.button("🧪 Chạy mô phỏng Dry-Run toàn bộ token hợp lệ"):
+        if st.button("Chạy mô phỏng Dry-Run toàn bộ token hợp lệ"):
             dry_df = publish_valuations(results_path=RESULTS_PATH, dry_run=True)
             st.dataframe(dry_df, width="stretch")
 
@@ -568,7 +568,7 @@ with tab4:
 # TAB 5: KIẾN TRÚC & THUYẾT TRÌNH
 # ==============================================================================
 with tab5:
-    st.subheader("📑 Kiến trúc Hệ thống & Phân công Nhóm (Phục vụ Thuyết trình)")
+    st.subheader("Kiến trúc Hệ thống & Phân công Nhóm (Phục vụ Thuyết trình)")
     st.markdown(
         """
         **1. Luồng xử lý dữ liệu & Kiến trúc hệ thống:**
