@@ -11,10 +11,10 @@ Tính năng:
 
 Chạy:
     streamlit run app.py
-"""
 
-# Lưu ý Streamlit: mỗi lần người dùng bấm nút / đổi lựa chọn, TOÀN BỘ file này chạy lại từ đầu.
-# Vì vậy hàm tải dữ liệu được cache (@st.cache_data) để không phải đọc/tính lại mỗi cú click.
+Lưu ý cách Streamlit chạy: mỗi lần người dùng bấm nút / đổi lựa chọn, TOÀN BỘ file này chạy lại từ đầu
+đến cuối. Vì vậy hàm tải dữ liệu được cache (@st.cache_data) để không phải đọc/tính lại mỗi cú click.
+"""
 
 from __future__ import annotations
 
@@ -110,7 +110,20 @@ st.markdown(
 # Helper functions -------------------------------------------------------------
 @st.cache_data(show_spinner="Đang tải dữ liệu định giá...")
 def load_all_data() -> Tuple[pd.DataFrame, Optional[pd.DataFrame], Optional[str]]:
-    # Lần chạy đầu trên máy mới chưa có dữ liệu: tự sinh dữ liệu mẫu và định giá để app vẫn mở được offline.
+    """Tải kết quả định giá và snapshot dữ liệu mới nhất cho dashboard (có cache).
+
+    Cách hoạt động:
+      1. Nếu chưa có results.csv (lần chạy đầu trên máy mới): sinh dữ liệu mẫu (mock) khi chưa có
+         snapshot nào, rồi chạy định giá -> app vẫn mở được khi offline.
+      2. Đọc results.csv.
+      3. Lấy snapshot mới nhất trong data/raw: tên file chứa ngày YYYY-MM-DD nên sắp theo tên
+         cũng là sắp theo ngày, phần tử cuối là mới nhất.
+      4. Nếu chưa có bảng sai số eval_summary.csv thì tính luôn.
+
+    Nhờ @st.cache_data, kết quả được giữ lại giữa các lần Streamlit chạy lại; chỉ tính lại khi
+    cache bị xóa (xem refresh_pipeline).
+    Trả về (bảng results, bảng snapshot hoặc None, tên file snapshot hoặc None).
+    """
     if not RESULTS_PATH.exists():
         if not list(RAW_DIR.glob("snapshot_*.csv")):
             collect_snapshot(use_mock=True)
@@ -118,7 +131,6 @@ def load_all_data() -> Tuple[pd.DataFrame, Optional[pd.DataFrame], Optional[str]
         run_valuation(out_path=RESULTS_PATH)
 
     results_df = pd.read_csv(RESULTS_PATH)
-    # Tên file chứa ngày YYYY-MM-DD nên sắp theo tên = sắp theo ngày; phần tử cuối là snapshot mới nhất.
     snapshots = sorted(RAW_DIR.glob("snapshot_*.csv"))
     snap_df = pd.read_csv(snapshots[-1]) if snapshots else None
     snap_name = snapshots[-1].name if snapshots else None
@@ -130,7 +142,14 @@ def load_all_data() -> Tuple[pd.DataFrame, Optional[pd.DataFrame], Optional[str]
 
 
 def refresh_pipeline(use_mock: bool) -> None:
-    # Xóa cache trước, nếu không load_all_data sẽ tiếp tục trả dữ liệu cũ.
+    """Chạy lại toàn bộ pipeline dữ liệu khi người dùng bấm nút "API thật" / "Dữ liệu mẫu".
+
+    Cách hoạt động:
+      1. Xóa cache trước, nếu không load_all_data sẽ tiếp tục trả dữ liệu cũ.
+      2. Thu thập snapshot mới (API thật hoặc mock) và dữ liệu Treasury.
+      3. Định giá lại -> ghi đè results.csv, rồi tính lại bảng sai số.
+    Sau khi hàm chạy xong, nơi gọi dùng st.rerun() để app vẽ lại với dữ liệu mới.
+    """
     st.cache_data.clear()
     collect_snapshot(use_mock=use_mock)
     update_treasury_data(use_mock=use_mock)
@@ -139,7 +158,18 @@ def refresh_pipeline(use_mock: bool) -> None:
 
 
 def read_onchain_valuation(token_address: str) -> Tuple[Optional[float], Optional[int], str]:
-    """Đọc lại giá định giá đã lưu trên TokenValuation.sol qua Sepolia RPC."""
+    """Đọc lại giá đã lưu trên TokenValuation.sol (Sepolia) cho một token.
+
+    Cách hoạt động:
+      1. Thiếu RPC_URL hoặc địa chỉ contract trong .env -> trả thông báo, không gọi mạng.
+      2. Kết nối RPC (timeout 8 giây) và gọi getValuation(token) bằng .call(): đây là hàm view,
+         chỉ đọc nên miễn phí, không cần ký giao dịch.
+      3. Giá trên chuỗi lưu dạng số nguyên x 1e8 -> chia SCALE để về USD.
+      4. Bắt mọi lỗi (mất mạng, token chưa từng được ghi giá -> contract revert...) và trả thông báo
+         để app không bị sập.
+
+    Trả về (giá USD hoặc None, thời điểm cập nhật Unix hoặc None, thông báo trạng thái).
+    """
     if not RPC_URL or not CONTRACT_ADDRESS:
         return None, None, "Chưa cấu hình RPC_URL hoặc SEPOLIA_CONTRACT_ADDRESS trong tệp .env"
     try:
@@ -149,16 +179,17 @@ def read_onchain_valuation(token_address: str) -> Tuple[Optional[float], Optiona
         if not w3.is_connected():
             return None, None, "Không kết nối được tới RPC Sepolia"
         contract = w3.eth.contract(address=Web3.to_checksum_address(CONTRACT_ADDRESS), abi=ABI)
-        # .call() = gọi hàm view, chỉ đọc nên miễn phí, không cần ký giao dịch.
-        # Giá trên chuỗi lưu dạng số nguyên x 1e8 -> chia SCALE để về USD.
         raw_val, updated_at = contract.functions.getValuation(Web3.to_checksum_address(token_address)).call()
         return float(raw_val) / SCALE, int(updated_at), "OK"
-    # Bắt mọi lỗi (mất mạng, token chưa từng được ghi giá -> contract revert...) để app không bị sập.
     except Exception as exc:
         return None, None, f"Chưa đọc được dữ liệu on-chain ({exc})"
 
 
 def style_verdict(val: object) -> str:
+    """Trả chuỗi CSS tô màu ô "verdict" trong bảng kết quả: xanh lá = định giá thấp (rẻ),
+    đỏ = định giá cao (đắt), xanh dương = hợp lý, xám = không đủ dữ liệu.
+    Dùng với Styler.map của pandas, được gọi lần lượt cho từng ô.
+    """
     s = str(val)
     if s == "Định giá thấp":
         return "background-color: rgba(34, 197, 94, 0.18); color: #16a34a; font-weight: 600;"
@@ -170,6 +201,9 @@ def style_verdict(val: object) -> str:
 
 
 def style_flag(val: object) -> str:
+    """Trả chuỗi CSS cho ô cờ cảnh báo (treasury_flag, risk_flag): "OK" màu xanh,
+    ô trống/NaN màu xám nhạt, mọi nội dung cảnh báo khác màu cam đậm.
+    """
     s = str(val) if pd.notna(val) else ""
     if s == "OK":
         return "color: #16a34a; font-weight: 600;"
@@ -179,6 +213,9 @@ def style_flag(val: object) -> str:
 
 
 def format_usd_compact(val: object) -> str:
+    """Định dạng số USD dạng rút gọn cho dễ đọc: >= 1 tỷ -> "$1.23B", >= 1 triệu -> "$4.56M",
+    >= 1 nghìn -> "$7.8K", còn lại giữ 2 chữ số thập phân. Giá trị thiếu (NaN) -> "N/A".
+    """
     if pd.isna(val):
         return "N/A"
     num = float(val)
@@ -197,11 +234,9 @@ eval_df = pd.read_csv(EVAL_PATH) if EVAL_PATH.exists() else evaluate_results(res
 
 snap_date = str(snapshot_df["date"].iloc[0]) if snapshot_df is not None and "date" in snapshot_df.columns else "N/A"
 valid_count = int(results["price_fair"].notna().sum())
-# Chỉ khi gọi API thật mới có file JSON gốc của CoinGecko theo ngày -> dùng để phân biệt thật/mẫu.
 data_origin_label = "Dữ liệu thật (API)" if (RAW_DIR / snap_date / "coingecko.json").exists() else "Dữ liệu mẫu (Mock)"
 
 # Hero Header ------------------------------------------------------------------
-# translate="no": chặn Google Translate tự dịch sai thuật ngữ (MC/TVL, P/F...).
 st.markdown(
     f"""
     <div class="hero-card" translate="no">
@@ -231,7 +266,6 @@ with st.sidebar:
     filtered_results = results if selected_sector == "Tất cả" else results[results["sector"] == selected_sector]
     token_list = filtered_results["token"].tolist()
     symbol = st.selectbox("Token mục tiêu:", token_list, index=0)
-    # "row" = dữ liệu của token đang chọn, được dùng xuyên suốt các tab bên dưới.
     row = results[results["token"] == symbol].iloc[0]
 
     snap_row = None
@@ -259,7 +293,6 @@ with st.sidebar:
         if st.button("API thật", width="stretch"):
             with st.spinner("Đang gọi CoinGecko, DefiLlama, GeckoTerminal..."):
                 refresh_pipeline(use_mock=False)
-            # Chạy lại app ngay để hiển thị dữ liệu mới.
             st.rerun()
     with col_b2:
         if st.button("Dữ liệu mẫu", width="stretch"):
@@ -290,6 +323,15 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs(
 
 # ==============================================================================
 # TAB 1: TỔNG QUAN ĐỊNH GIÁ
+# Hiển thị kết quả định giá của token đang chọn ở sidebar (biến "row"):
+#   - 4 thẻ chỉ số: giá thị trường, giá hợp lý (+ % chênh lệch), kết luận ±20%, cờ rủi ro/Treasury.
+#     fair_val tính ở đây cũng được dùng lại ở Tab 4.
+#   - Biểu đồ trái: so sánh giá thị trường với giá từng mô hình.
+#   - Biểu đồ phải: bội số MC/TVL và P/F của token so với trung vị các đối thủ cùng ngành
+#     (trừ chính token). Giá trị <= 0 bị đổi thành NaN để loại bội số vô nghĩa (vd MKR có
+#     market_cap = 0); chỉ tính trung vị khi có ít nhất MIN_PEERS đối thủ hợp lệ. Bảng được dựng
+#     dạng "dài" (mỗi chỉ số 2 dòng: token vs trung vị ngành) để Plotly vẽ cột nhóm.
+#   - Bảng results.csv có tô màu kết luận và nút tải về.
 # ==============================================================================
 with tab1:
     verdict_badge = {
@@ -300,7 +342,6 @@ with tab1:
     }.get(str(row["verdict"]), str(row["verdict"]))
 
     dev_pct = float(row["deviation"]) * 100.0 if pd.notna(row["deviation"]) else None
-    # fair_val cũng được dùng lại ở Tab 4.
     fair_val = float(row["price_fair"]) if pd.notna(row["price_fair"]) else None
     treasury_txt = str(row["treasury_flag"]) if pd.notna(row["treasury_flag"]) and str(row["treasury_flag"]) else "Chưa có dữ liệu"
 
@@ -359,9 +400,7 @@ with tab1:
 
     with c_right:
         st.subheader(f"Bội số {symbol} so với đối thủ ngành {row['sector']}")
-        # Đối thủ = token cùng ngành, trừ chính token đang xem.
         valid_peers = results[(results["sector"] == row["sector"]) & (results["token"] != symbol)].copy()
-        # .where(lambda s: s > 0) đổi giá trị <= 0 thành NaN để loại bội số vô nghĩa (vd MKR có market_cap = 0).
         valid_peers["mc_tvl"] = pd.to_numeric(valid_peers["market_cap"], errors="coerce").where(lambda s: s > 0) / pd.to_numeric(valid_peers["tvl"], errors="coerce").where(lambda s: s > 0)
         valid_peers["mc_fees"] = pd.to_numeric(valid_peers["market_cap"], errors="coerce").where(lambda s: s > 0) / pd.to_numeric(valid_peers["fees_annual"], errors="coerce").where(lambda s: s > 0)
 
@@ -371,11 +410,9 @@ with tab1:
 
         tok_mctvl = tok_mcap / tok_tvl if pd.notna(tok_mcap) and pd.notna(tok_tvl) else np.nan
         tok_pf = tok_mcap / tok_fees if pd.notna(tok_mcap) and pd.notna(tok_fees) else np.nan
-        # Chỉ tính trung vị khi có ít nhất MIN_PEERS đối thủ hợp lệ; quá ít mẫu thì trung vị không đáng tin.
         peer_med_mctvl = valid_peers["mc_tvl"].dropna().median() if valid_peers["mc_tvl"].dropna().shape[0] >= MIN_PEERS else np.nan
         peer_med_pf = valid_peers["mc_fees"].dropna().median() if valid_peers["mc_fees"].dropna().shape[0] >= MIN_PEERS else np.nan
 
-        # Bảng dạng "dài": mỗi chỉ số 2 dòng (token vs trung vị ngành) để Plotly vẽ cột nhóm.
         comp_mult = pd.DataFrame(
             {
                 "Chỉ số": ["MC/TVL", "MC/TVL", "P/F (MC/Fees)", "P/F (MC/Fees)"],
@@ -440,6 +477,10 @@ with tab1:
 
 # ==============================================================================
 # TAB 2: SAI SỐ & RỦI RO (CHƯƠNG 5)
+# Phần trên: sai số tổng thể của giá kết hợp (compute_error_metrics trong evaluate.py) và bảng
+# eval_summary.csv theo mô hình/ngành. Khi định dạng các cột, lambda dùng "f=fmt" để chốt giá trị
+# fmt của vòng lặp hiện tại; thiếu nó, mọi lambda sẽ dùng fmt của vòng cuối.
+# Phần dưới: 2 biểu đồ rủi ro theo % vốn hóa: thanh khoản (ngưỡng 1%) và khối lượng 24h (ngưỡng 0,5%).
 # ==============================================================================
 with tab2:
     st.subheader("Đánh giá sai số định lượng (Chương 5)")
@@ -455,7 +496,6 @@ with tab2:
     eval_display = eval_df.copy()
     for col, fmt in [("MAE", "${:,.4f}"), ("RMSE", "${:,.4f}"), ("MAPE_%", "{:.2f}%"), ("MdAPE_%", "{:.2f}%")]:
         if col in eval_display.columns:
-            # "f=fmt" chốt giá trị fmt của vòng lặp hiện tại; thiếu nó, lambda sẽ dùng fmt của vòng cuối.
             eval_display[col] = eval_display[col].map(lambda v, f=fmt: f.format(v) if pd.notna(v) else "–")
     eval_display = eval_display.rename(columns={"MAPE_%": "MAPE (%)", "MdAPE_%": "MdAPE (%)"})
     st.dataframe(eval_display, width="stretch", hide_index=True)
@@ -496,12 +536,13 @@ with tab2:
 
 # ==============================================================================
 # TAB 3: KHÁM PHÁ DỮ LIỆU (EDA)
+# Dùng melt chuyển bảng "rộng" (mỗi chỉ số 1 cột) sang "dài" (mỗi dòng = token + tên chỉ số + giá trị),
+# dạng Plotly cần để vẽ nhiều chỉ số thành cột nhóm khác màu. Bỏ giá trị <= 0 vì thang log không biểu
+# diễn được 0 hoặc số âm. Bên dưới hiển thị dữ liệu thô của snapshot mới nhất kèm nút tải về.
 # ==============================================================================
 with tab3:
     st.subheader("Phân tích Khám phá Dữ liệu (Mục 3.5)")
     eda_df = results.copy()
-    # melt: chuyển bảng "rộng" (mỗi chỉ số 1 cột) sang "dài" (mỗi dòng = token + tên chỉ số + giá trị),
-    # dạng Plotly cần để vẽ nhiều chỉ số thành cột nhóm khác màu.
     eda_long = eda_df.melt(
         id_vars=["token", "sector"],
         value_vars=["market_cap", "tvl", "fees_annual", "liquidity_usd"],
@@ -509,7 +550,6 @@ with tab3:
         value_name="USD",
     ).dropna()
     eda_long["USD"] = pd.to_numeric(eda_long["USD"], errors="coerce")
-    # Thang log không biểu diễn được 0 hoặc số âm.
     eda_long = eda_long[eda_long["USD"] > 0]
     label_map = {
         "market_cap": "Vốn hóa (Market Cap)",
@@ -543,12 +583,15 @@ with tab3:
 
 # ==============================================================================
 # TAB 4: SMART CONTRACT SEPOLIA
+# Bên trái: thông tin contract và giá trị sẽ ghi lên chuỗi cho token đang chọn. Solidity không có số
+# thực nên giá được lưu dạng USD x 1e8 (số nguyên). Nút "Đọc giá on-chain" gọi read_onchain_valuation.
+# Bên phải: dry-run publish_valuations, chỉ tính giá trị uint256 sẽ gửi, không gửi giao dịch thật.
+# Cuối tab: lịch sử giao dịch đã ghi thật (data/tx_log.csv) nếu có.
 # ==============================================================================
 with tab4:
     st.subheader("Tích hợp Smart Contract trên Ethereum Sepolia")
     sc_left, sc_right = st.columns([1.2, 1])
 
-    # Giá trị sẽ ghi lên chuỗi: Solidity không có số thực nên lưu USD x 1e8 dạng số nguyên.
     onchain_val = int(round(fair_val * 1e8)) if fair_val is not None else 0
     with sc_left:
         st.code(
@@ -579,7 +622,6 @@ with tab4:
 
     with sc_right:
         st.markdown("**Mô phỏng chuẩn hóa dữ liệu đẩy lên chuỗi (`publish.py --dry-run`)**")
-        # Dry-run chỉ tính giá trị uint256 sẽ gửi, không gửi giao dịch thật.
         if st.button("Chạy mô phỏng Dry-Run toàn bộ token hợp lệ"):
             dry_df = publish_valuations(results_path=RESULTS_PATH, dry_run=True)
             st.dataframe(dry_df, width="stretch")

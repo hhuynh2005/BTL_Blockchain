@@ -17,8 +17,6 @@ from pathlib import Path
 from typing import List
 
 import matplotlib
-# Backend "Agg" chỉ vẽ ra file ảnh, không mở cửa sổ -> chạy được trên server/CI không có màn hình.
-# Phải đặt trước khi import pyplot.
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -30,7 +28,31 @@ FIG_DIR = ROOT / "reports" / "figures"
 
 
 def generate_charts(results_path: Path = RESULTS_PATH, fig_dir: Path = FIG_DIR) -> List[Path]:
-    """Vẽ và lưu toàn bộ biểu đồ phục vụ Mục 3.5 và Chương 5."""
+    """Vẽ và lưu 3 biểu đồ PNG phục vụ Mục 3.5 và Chương 5 từ results.csv.
+
+    Lưu ý chung: matplotlib dùng backend "Agg" (đặt ở đầu file, trước khi import pyplot) để chỉ vẽ
+    ra file ảnh, không mở cửa sổ -> chạy được trên server/CI không có màn hình. Tắt axes.unicode_minus
+    để số âm dùng dấu "-" ASCII, tránh ô vuông với font thiếu ký tự trừ unicode.
+
+    Cách hoạt động:
+      1. Hình 3.1 (fig_3_1_eda.png), 2 ô:
+         - Trái: mỗi token 3 cột Vốn hóa / TVL / Phí năm (triệu USD), đặt lệch x - w, x, x + w với
+           w = 0.27 (3 x 0.27 ≈ 0.8, chừa khoảng trống giữa các token). Dùng thang log vì vốn hóa có
+           thể gấp hàng nghìn lần phí năm, thang thường sẽ làm cột nhỏ gần như biến mất.
+         - Phải: bội số MC/TVL từng token, tô màu theo ngành (xanh DEX, cam Cho vay).
+           TVL = 0 được đổi thành NaN để phép chia không ra vô cực.
+      2. Hình 5.1 (fig_5_1_valuation.png): mỗi token 4 cột (giá thị trường, MC/TVL, P/F, Kết hợp),
+         lệch -1.5, -0.5, +0.5, +1.5 lần bw để cả nhóm căn giữa quanh vị trí token.
+         Nếu giá đắt nhất gấp > 5 lần giá rẻ nhất thì tách 2 ô (giá >= 1$ và < 1$), vì vẽ chung thì cột
+         của token giá rẻ gần như vô hình. Không có token nào đủ dữ liệu -> in dòng thông báo lên hình.
+      3. Hình 5.2 (fig_5_2_risk.png), chỉ số rủi ro so với vốn hóa:
+         - Thanh khoản / Vốn hóa, ngưỡng 0,01: dưới 1% thì bán một lượng nhỏ cũng làm giá trượt mạnh,
+           dễ bị thao túng.
+         - Khối lượng 24h / Vốn hóa, ngưỡng dưới 0,005 (giao dịch quá ít, giá kém tin cậy) và ngưỡng
+           trên 1,0 (khối lượng 1 ngày vượt cả vốn hóa -> nghi giao dịch ảo, wash trading).
+
+    Trả về danh sách đường dẫn các file ảnh đã lưu trong fig_dir.
+    """
     if not results_path.exists():
         raise FileNotFoundError(f"Chưa có {results_path}. Hãy chạy 'python valuation.py' trước.")
 
@@ -38,14 +60,12 @@ def generate_charts(results_path: Path = RESULTS_PATH, fig_dir: Path = FIG_DIR) 
     fig_dir.mkdir(parents=True, exist_ok=True)
     saved: List[Path] = []
 
-    # Dùng dấu "-" ASCII cho số âm; một số font không có ký tự trừ unicode và hiện ô vuông.
     plt.rcParams["axes.unicode_minus"] = False
 
     # 1. Hình 3.1: EDA - Vốn hóa, TVL, Phí năm & MC/TVL
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.8))
     tokens = df["token"].tolist()
     x = np.arange(len(tokens))
-    # 3 cột mỗi token, đặt lệch x - w, x, x + w; 3 x 0.27 ≈ 0.8 nên chừa khoảng trống giữa các token.
     w = 0.27
 
     mcap_m = pd.to_numeric(df["market_cap"], errors="coerce").fillna(0) / 1e6
@@ -55,7 +75,6 @@ def generate_charts(results_path: Path = RESULTS_PATH, fig_dir: Path = FIG_DIR) 
     axes[0].bar(x - w, mcap_m, width=w, label="Vốn hóa (Market Cap)")
     axes[0].bar(x, tvl_m, width=w, label="TVL")
     axes[0].bar(x + w, fees_m, width=w, label="Phí năm (Fees)")
-    # Thang log: vốn hóa có thể gấp hàng nghìn lần phí năm, thang thường sẽ làm cột nhỏ gần như biến mất.
     axes[0].set_yscale("log")
     axes[0].set_xticks(x)
     axes[0].set_xticklabels(tokens)
@@ -64,7 +83,6 @@ def generate_charts(results_path: Path = RESULTS_PATH, fig_dir: Path = FIG_DIR) 
     axes[0].legend(fontsize=8)
     axes[0].grid(axis="y", linestyle="--", alpha=0.4)
 
-    # Đổi TVL = 0 thành NaN để phép chia không ra vô cực.
     mc_tvl = pd.to_numeric(df["market_cap"], errors="coerce") / pd.to_numeric(df["tvl"], errors="coerce").replace(0, np.nan)
     colors = ["#2b7bba" if s == "DEX" else "#e07b39" for s in df["sector"]]
     axes[1].bar(tokens, mc_tvl.fillna(0), color=colors)
@@ -80,8 +98,6 @@ def generate_charts(results_path: Path = RESULTS_PATH, fig_dir: Path = FIG_DIR) 
 
     # 2. Hình 5.1: So sánh giá thị trường và giá hợp lý (trên các token tính được)
     valid = df.dropna(subset=["price_fair", "price_market"]).copy()
-    # Giá đắt nhất gấp > 5 lần giá rẻ nhất -> tách 2 ô (>= 1$ và < 1$), vì vẽ chung thì cột của token
-    # giá rẻ gần như vô hình. max(..., 1e-9) tránh chia cho 0.
     if not valid.empty and len(valid) > 1 and valid["price_market"].max() / max(valid["price_market"].min(), 1e-9) > 5:
         fig, axes = plt.subplots(1, 2, figsize=(11.5, 4.6))
         high = valid[valid["price_market"] >= 1.0]
@@ -95,7 +111,6 @@ def generate_charts(results_path: Path = RESULTS_PATH, fig_dir: Path = FIG_DIR) 
                 continue
             vx = np.arange(len(sub))
             bw = 0.2
-            # 4 cột lệch -1.5, -0.5, +0.5, +1.5 lần bw để cả nhóm căn giữa quanh vị trí token.
             ax.bar(vx - 1.5 * bw, sub["price_market"], width=bw, label="Giá thị trường")
             ax.bar(vx - 0.5 * bw, sub["model_comparable"].fillna(0), width=bw, label="Mô hình MC/TVL")
             ax.bar(vx + 0.5 * bw, sub["model_pf"].fillna(0), width=bw, label="Mô hình P/F")
@@ -136,7 +151,6 @@ def generate_charts(results_path: Path = RESULTS_PATH, fig_dir: Path = FIG_DIR) 
     liq_ratio = pd.to_numeric(df["liquidity_usd"], errors="coerce") / mcap_pos
     vol_ratio = pd.to_numeric(df["volume_24h"], errors="coerce") / mcap_pos
 
-    # Thanh khoản < 1% vốn hóa: bán một lượng nhỏ cũng làm giá trượt mạnh, dễ bị thao túng.
     axes[0].bar(tokens, liq_ratio.fillna(0), color="#3b8ea5")
     axes[0].axhline(0.01, color="red", linestyle="--", linewidth=1.2, label="Ngưỡng cảnh báo (0,01)")
     axes[0].set_ylabel("Liquidity / Market Cap")
@@ -144,8 +158,6 @@ def generate_charts(results_path: Path = RESULTS_PATH, fig_dir: Path = FIG_DIR) 
     axes[0].legend(fontsize=8)
     axes[0].grid(axis="y", linestyle="--", alpha=0.4)
 
-    # Khối lượng < 0,5% vốn hóa: giao dịch quá ít, giá kém tin cậy.
-    # > 100%: khối lượng 1 ngày vượt cả vốn hóa -> nghi giao dịch ảo (wash trading).
     axes[1].bar(tokens, vol_ratio.fillna(0), color="#5c946e")
     axes[1].axhline(0.005, color="red", linestyle="--", linewidth=1.2, label="Ngưỡng dưới (0,005)")
     axes[1].axhline(1.0, color="orange", linestyle="--", linewidth=1.2, label="Ngưỡng trên (1,0)")

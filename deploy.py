@@ -34,22 +34,39 @@ except ImportError:  # pragma: no cover - tùy chọn nếu chưa cài python-do
 
 ROOT = Path(__file__).resolve().parent
 SOURCE_PATH = ROOT / "contract" / "TokenValuation.sol"
-# Artifact = kết quả biên dịch: ABI (mô tả các hàm để Python biết cách gọi) + bytecode (mã máy EVM chạy).
 ARTIFACT_PATH = ROOT / "contract" / "TokenValuation.json"
 DEPLOY_LOG_PATH = ROOT / "data" / "deploy_log.csv"
 
-# Mỗi mạng Ethereum có chainId riêng (mainnet = 1). Kiểm tra số này để không deploy nhầm mạng.
 SEPOLIA_CHAIN_ID = 11155111
 SOLC_VERSION = "0.8.20"
 
 
 def source_sha256(source_path: Path = SOURCE_PATH) -> str:
-    """Mã băm của mã nguồn Solidity, dùng để kiểm tra artifact có khớp với mã nguồn hay không."""
+    """Trả về mã băm SHA-256 (chuỗi hex) của file .sol.
+
+    Mã băm này được ghi vào artifact lúc biên dịch (compile_contract). Về sau, deploy_sepolia và
+    test so sánh lại: nếu ai đó sửa .sol mà quên biên dịch lại, hai mã băm khác nhau -> báo lỗi
+    thay vì deploy nhầm bytecode cũ.
+    """
     return hashlib.sha256(source_path.read_bytes()).hexdigest()
 
 
 def compile_contract(source_path: Path = SOURCE_PATH, artifact_path: Path = ARTIFACT_PATH) -> dict:
-    """Biên dịch hợp đồng bằng solc-js (npx solc@0.8.20, bật optimizer) và lưu ABI + bytecode ra JSON."""
+    """Biên dịch TokenValuation.sol và lưu kết quả (artifact) ra contract/TokenValuation.json.
+
+    Artifact gồm 2 phần chính:
+      - ABI: mô tả các hàm của hợp đồng (tên, tham số, kiểu trả về) để Python biết cách gọi.
+      - bytecode: mã máy mà EVM thực thi, được gửi lên chuỗi khi deploy.
+
+    Cách hoạt động:
+      1. Gọi trình biên dịch solc-js qua `npx solc@0.8.20 --bin --abi --optimize` (cần Node.js),
+         xuất file .abi và .bin vào một thư mục tạm (tự xóa khi xong).
+      2. Đọc ABI (JSON) và bytecode (thêm tiền tố "0x").
+      3. Ghi artifact kèm tên compiler và sourceSha256 (xem source_sha256) để sau này phát hiện
+         .sol bị sửa mà chưa biên dịch lại.
+
+    Trả về dict artifact vừa ghi.
+    """
     with tempfile.TemporaryDirectory() as out_dir:
         subprocess.run(
             ["npx", "--yes", f"solc@{SOLC_VERSION}", "--bin", "--abi", "--optimize",
@@ -63,7 +80,6 @@ def compile_contract(source_path: Path = SOURCE_PATH, artifact_path: Path = ARTI
     artifact = {
         "contractName": "TokenValuation",
         "compiler": f"solc {SOLC_VERSION} (solc-js, optimizer 200 runs)",
-        # Lưu mã băm .sol lúc biên dịch: sửa .sol mà quên biên dịch lại thì deploy_sepolia và test sẽ phát hiện.
         "sourceSha256": source_sha256(source_path),
         "abi": abi,
         "bytecode": bytecode,
@@ -81,7 +97,20 @@ def load_artifact(artifact_path: Path = ARTIFACT_PATH) -> dict:
 
 
 def deploy_contract(w3, acct, artifact: dict | None = None) -> tuple[str, str]:
-    """Ký và gửi giao dịch tạo hợp đồng bằng tài khoản acct; trả về (địa chỉ contract, hash giao dịch)."""
+    """Ký và gửi giao dịch tạo hợp đồng; dùng chung cho cả EVM cục bộ và Sepolia.
+
+    Cách hoạt động:
+      1. Tạo "factory" hợp đồng từ ABI + bytecode, dựng giao dịch gọi constructor với:
+         - nonce: số thứ tự giao dịch của ví; mỗi giao dịch cần nonce mới để không bị gửi trùng/phát lại.
+         - chainId: gắn mã mạng vào chữ ký -> giao dịch chỉ hợp lệ trên đúng mạng này.
+      2. Ký giao dịch ngay trên máy bằng private key của acct; chỉ bản đã ký được gửi đi,
+         private key không bao giờ rời máy.
+      3. Gửi lên mạng và chờ biên lai (receipt) tối đa 180 giây.
+      4. receipt.status = 1 là thành công; 0 là bị revert (hợp đồng từ chối, mọi thay đổi bị hoàn tác)
+         -> ném RuntimeError.
+
+    Trả về (địa chỉ contract mới, hash giao dịch dạng hex).
+    """
     from web3 import Web3
 
     artifact = artifact or load_artifact()
@@ -89,31 +118,31 @@ def deploy_contract(w3, acct, artifact: dict | None = None) -> tuple[str, str]:
     tx = factory.constructor().build_transaction(
         {
             "from": acct.address,
-            # nonce = số thứ tự giao dịch của ví; mỗi giao dịch cần nonce mới để không bị gửi trùng/phát lại.
             "nonce": w3.eth.get_transaction_count(acct.address),
-            # Gắn chainId vào chữ ký -> giao dịch chỉ hợp lệ trên đúng mạng này.
             "chainId": w3.eth.chain_id,
         }
     )
-    # Ký ngay trên máy bằng private key; chỉ giao dịch đã ký được gửi đi, private key không rời máy.
     signed = acct.sign_transaction(tx)
     tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
     receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=180)
-    # status = 1: thành công; 0: bị revert (hợp đồng từ chối, mọi thay đổi bị hoàn tác).
     if receipt.status != 1:
         raise RuntimeError(f"Giao dịch deploy thất bại: {Web3.to_hex(tx_hash)}")
     return receipt.contractAddress, Web3.to_hex(tx_hash)
 
 
 def deploy_local() -> tuple[str, str]:
-    """Triển khai thử trên EVM cục bộ (eth-tester) để kiểm tra artifact mà không tốn ETH."""
+    """Triển khai thử trên EVM cục bộ (eth-tester) để kiểm tra artifact mà không tốn ETH.
+
+    Cách hoạt động:
+      1. Tạo blockchain giả lập chạy trong RAM (EthereumTesterProvider): không cần mạng, không tốn ETH thật.
+      2. Tạo một ví mới, chuyển 1 ETH (10**18 wei) từ tài khoản có sẵn của mạng giả lập sang để trả phí gas.
+      3. Gọi deploy_contract như khi deploy thật và in địa chỉ + hash.
+    """
     from eth_account import Account
     from web3 import EthereumTesterProvider, Web3
 
-    # Blockchain giả lập chạy trong RAM: không cần mạng, không tốn ETH thật.
     w3 = Web3(EthereumTesterProvider())
     acct = Account.create()
-    # Chuyển 1 ETH (10**18 wei) từ tài khoản có sẵn của mạng giả lập sang ví mới để trả phí gas.
     w3.eth.send_transaction({"from": w3.eth.accounts[0], "to": acct.address, "value": 10**18})
     address, tx_hex = deploy_contract(w3, acct)
     print(f"[deploy] (EVM cục bộ) contract={address} | tx={tx_hex}")
@@ -121,7 +150,19 @@ def deploy_local() -> tuple[str, str]:
 
 
 def deploy_sepolia(log_path: Path = DEPLOY_LOG_PATH) -> tuple[str, str]:
-    """Triển khai TokenValuation lên Sepolia bằng RPC_URL và PRIVATE_KEY trong .env."""
+    """Triển khai TokenValuation lên Sepolia bằng RPC_URL và PRIVATE_KEY trong .env.
+
+    Cách hoạt động (kiểm tra kỹ trước khi tốn phí gas thật):
+      1. Đọc RPC_URL, PRIVATE_KEY từ .env; thiếu thì dừng.
+      2. Đọc artifact và so sourceSha256 với mã băm .sol hiện tại; lệch nghĩa là quên biên dịch lại -> dừng.
+      3. Kết nối RPC và kiểm tra chainId = 11155111 (mỗi mạng Ethereum có chainId riêng, mainnet = 1)
+         để không deploy nhầm mạng.
+      4. Kiểm tra ví còn Sepolia ETH để trả phí gas.
+      5. Gọi deploy_contract, in địa chỉ contract, hash và link Etherscan.
+      6. Ghi thêm 1 dòng vào data/deploy_log.csv (chỉ ghi tiêu đề cột khi file chưa tồn tại).
+
+    Trả về (địa chỉ contract, hash giao dịch).
+    """
     from web3 import Web3
 
     load_dotenv()
