@@ -33,6 +33,7 @@ MODEL_COLS = {
 
 def compute_error_metrics(y_true: pd.Series, y_pred: pd.Series) -> dict:
     """Tính MAE, RMSE, MAPE (%) và MdAPE (%) trên các mẫu hợp lệ."""
+    # Chỉ giữ token có đủ cả hai giá và cả hai > 0: giá = 0 sẽ gây chia cho 0 khi tính sai số phần trăm.
     mask = y_true.notna() & y_pred.notna() & (y_true > 0) & (y_pred > 0)
     yt = y_true[mask].to_numpy(dtype=float)
     yp = y_pred[mask].to_numpy(dtype=float)
@@ -45,8 +46,11 @@ def compute_error_metrics(y_true: pd.Series, y_pred: pd.Series) -> dict:
     return {
         "n": int(n),
         "MAE": round(float(np.mean(abs_err)), 4),
+        # RMSE bình phương sai số trước khi lấy trung bình -> sai số lớn bị phạt nặng hơn, nên luôn RMSE >= MAE.
         "RMSE": round(float(np.sqrt(np.mean((yp - yt) ** 2))), 4),
+        # MAPE tính theo %, không phụ thuộc mệnh giá -> so sánh được token giá 0.5$ với token giá 300$.
         "MAPE_%": round(float(np.mean(pct_err)), 2),
+        # MdAPE dùng trung vị thay vì trung bình -> ít bị kéo lệch bởi 1–2 token sai lệch cực lớn.
         "MdAPE_%": round(float(np.median(pct_err)), 2),
     }
 
@@ -59,6 +63,7 @@ def evaluate_results(results_path: Path = RESULTS_PATH, out_path: Path = OUT_PAT
     df = pd.read_csv(results_path)
     rows: List[dict] = []
 
+    # Mỗi phạm vi = (tên, bảng con): toàn bộ token trước, sau đó từng ngành riêng.
     scopes = [("Toàn bộ hợp lệ", df)]
     for sector, grp in df.groupby("sector", sort=False):
         scopes.append((f"Ngành {sector}", grp))

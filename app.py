@@ -13,6 +13,9 @@ Chạy:
     streamlit run app.py
 """
 
+# Lưu ý Streamlit: mỗi lần người dùng bấm nút / đổi lựa chọn, TOÀN BỘ file này chạy lại từ đầu.
+# Vì vậy hàm tải dữ liệu được cache (@st.cache_data) để không phải đọc/tính lại mỗi cú click.
+
 from __future__ import annotations
 
 import os
@@ -107,6 +110,7 @@ st.markdown(
 # Helper functions -------------------------------------------------------------
 @st.cache_data(show_spinner="Đang tải dữ liệu định giá...")
 def load_all_data() -> Tuple[pd.DataFrame, Optional[pd.DataFrame], Optional[str]]:
+    # Lần chạy đầu trên máy mới chưa có dữ liệu: tự sinh dữ liệu mẫu và định giá để app vẫn mở được offline.
     if not RESULTS_PATH.exists():
         if not list(RAW_DIR.glob("snapshot_*.csv")):
             collect_snapshot(use_mock=True)
@@ -114,6 +118,7 @@ def load_all_data() -> Tuple[pd.DataFrame, Optional[pd.DataFrame], Optional[str]
         run_valuation(out_path=RESULTS_PATH)
 
     results_df = pd.read_csv(RESULTS_PATH)
+    # Tên file chứa ngày YYYY-MM-DD nên sắp theo tên = sắp theo ngày; phần tử cuối là snapshot mới nhất.
     snapshots = sorted(RAW_DIR.glob("snapshot_*.csv"))
     snap_df = pd.read_csv(snapshots[-1]) if snapshots else None
     snap_name = snapshots[-1].name if snapshots else None
@@ -125,6 +130,7 @@ def load_all_data() -> Tuple[pd.DataFrame, Optional[pd.DataFrame], Optional[str]
 
 
 def refresh_pipeline(use_mock: bool) -> None:
+    # Xóa cache trước, nếu không load_all_data sẽ tiếp tục trả dữ liệu cũ.
     st.cache_data.clear()
     collect_snapshot(use_mock=use_mock)
     update_treasury_data(use_mock=use_mock)
@@ -143,8 +149,11 @@ def read_onchain_valuation(token_address: str) -> Tuple[Optional[float], Optiona
         if not w3.is_connected():
             return None, None, "Không kết nối được tới RPC Sepolia"
         contract = w3.eth.contract(address=Web3.to_checksum_address(CONTRACT_ADDRESS), abi=ABI)
+        # .call() = gọi hàm view, chỉ đọc nên miễn phí, không cần ký giao dịch.
+        # Giá trên chuỗi lưu dạng số nguyên x 1e8 -> chia SCALE để về USD.
         raw_val, updated_at = contract.functions.getValuation(Web3.to_checksum_address(token_address)).call()
         return float(raw_val) / SCALE, int(updated_at), "OK"
+    # Bắt mọi lỗi (mất mạng, token chưa từng được ghi giá -> contract revert...) để app không bị sập.
     except Exception as exc:
         return None, None, f"Chưa đọc được dữ liệu on-chain ({exc})"
 
@@ -188,9 +197,11 @@ eval_df = pd.read_csv(EVAL_PATH) if EVAL_PATH.exists() else evaluate_results(res
 
 snap_date = str(snapshot_df["date"].iloc[0]) if snapshot_df is not None and "date" in snapshot_df.columns else "N/A"
 valid_count = int(results["price_fair"].notna().sum())
+# Chỉ khi gọi API thật mới có file JSON gốc của CoinGecko theo ngày -> dùng để phân biệt thật/mẫu.
 data_origin_label = "Dữ liệu thật (API)" if (RAW_DIR / snap_date / "coingecko.json").exists() else "Dữ liệu mẫu (Mock)"
 
 # Hero Header ------------------------------------------------------------------
+# translate="no": chặn Google Translate tự dịch sai thuật ngữ (MC/TVL, P/F...).
 st.markdown(
     f"""
     <div class="hero-card" translate="no">
@@ -220,6 +231,7 @@ with st.sidebar:
     filtered_results = results if selected_sector == "Tất cả" else results[results["sector"] == selected_sector]
     token_list = filtered_results["token"].tolist()
     symbol = st.selectbox("Token mục tiêu:", token_list, index=0)
+    # "row" = dữ liệu của token đang chọn, được dùng xuyên suốt các tab bên dưới.
     row = results[results["token"] == symbol].iloc[0]
 
     snap_row = None
@@ -247,6 +259,7 @@ with st.sidebar:
         if st.button("API thật", width="stretch"):
             with st.spinner("Đang gọi CoinGecko, DefiLlama, GeckoTerminal..."):
                 refresh_pipeline(use_mock=False)
+            # Chạy lại app ngay để hiển thị dữ liệu mới.
             st.rerun()
     with col_b2:
         if st.button("Dữ liệu mẫu", width="stretch"):
@@ -287,6 +300,7 @@ with tab1:
     }.get(str(row["verdict"]), str(row["verdict"]))
 
     dev_pct = float(row["deviation"]) * 100.0 if pd.notna(row["deviation"]) else None
+    # fair_val cũng được dùng lại ở Tab 4.
     fair_val = float(row["price_fair"]) if pd.notna(row["price_fair"]) else None
     treasury_txt = str(row["treasury_flag"]) if pd.notna(row["treasury_flag"]) and str(row["treasury_flag"]) else "Chưa có dữ liệu"
 
@@ -345,7 +359,9 @@ with tab1:
 
     with c_right:
         st.subheader(f"Bội số {symbol} so với đối thủ ngành {row['sector']}")
+        # Đối thủ = token cùng ngành, trừ chính token đang xem.
         valid_peers = results[(results["sector"] == row["sector"]) & (results["token"] != symbol)].copy()
+        # .where(lambda s: s > 0) đổi giá trị <= 0 thành NaN để loại bội số vô nghĩa (vd MKR có market_cap = 0).
         valid_peers["mc_tvl"] = pd.to_numeric(valid_peers["market_cap"], errors="coerce").where(lambda s: s > 0) / pd.to_numeric(valid_peers["tvl"], errors="coerce").where(lambda s: s > 0)
         valid_peers["mc_fees"] = pd.to_numeric(valid_peers["market_cap"], errors="coerce").where(lambda s: s > 0) / pd.to_numeric(valid_peers["fees_annual"], errors="coerce").where(lambda s: s > 0)
 
@@ -355,9 +371,11 @@ with tab1:
 
         tok_mctvl = tok_mcap / tok_tvl if pd.notna(tok_mcap) and pd.notna(tok_tvl) else np.nan
         tok_pf = tok_mcap / tok_fees if pd.notna(tok_mcap) and pd.notna(tok_fees) else np.nan
+        # Chỉ tính trung vị khi có ít nhất MIN_PEERS đối thủ hợp lệ; quá ít mẫu thì trung vị không đáng tin.
         peer_med_mctvl = valid_peers["mc_tvl"].dropna().median() if valid_peers["mc_tvl"].dropna().shape[0] >= MIN_PEERS else np.nan
         peer_med_pf = valid_peers["mc_fees"].dropna().median() if valid_peers["mc_fees"].dropna().shape[0] >= MIN_PEERS else np.nan
 
+        # Bảng dạng "dài": mỗi chỉ số 2 dòng (token vs trung vị ngành) để Plotly vẽ cột nhóm.
         comp_mult = pd.DataFrame(
             {
                 "Chỉ số": ["MC/TVL", "MC/TVL", "P/F (MC/Fees)", "P/F (MC/Fees)"],
@@ -437,6 +455,7 @@ with tab2:
     eval_display = eval_df.copy()
     for col, fmt in [("MAE", "${:,.4f}"), ("RMSE", "${:,.4f}"), ("MAPE_%", "{:.2f}%"), ("MdAPE_%", "{:.2f}%")]:
         if col in eval_display.columns:
+            # "f=fmt" chốt giá trị fmt của vòng lặp hiện tại; thiếu nó, lambda sẽ dùng fmt của vòng cuối.
             eval_display[col] = eval_display[col].map(lambda v, f=fmt: f.format(v) if pd.notna(v) else "–")
     eval_display = eval_display.rename(columns={"MAPE_%": "MAPE (%)", "MdAPE_%": "MdAPE (%)"})
     st.dataframe(eval_display, width="stretch", hide_index=True)
@@ -481,6 +500,8 @@ with tab2:
 with tab3:
     st.subheader("Phân tích Khám phá Dữ liệu (Mục 3.5)")
     eda_df = results.copy()
+    # melt: chuyển bảng "rộng" (mỗi chỉ số 1 cột) sang "dài" (mỗi dòng = token + tên chỉ số + giá trị),
+    # dạng Plotly cần để vẽ nhiều chỉ số thành cột nhóm khác màu.
     eda_long = eda_df.melt(
         id_vars=["token", "sector"],
         value_vars=["market_cap", "tvl", "fees_annual", "liquidity_usd"],
@@ -488,6 +509,7 @@ with tab3:
         value_name="USD",
     ).dropna()
     eda_long["USD"] = pd.to_numeric(eda_long["USD"], errors="coerce")
+    # Thang log không biểu diễn được 0 hoặc số âm.
     eda_long = eda_long[eda_long["USD"] > 0]
     label_map = {
         "market_cap": "Vốn hóa (Market Cap)",
@@ -526,6 +548,7 @@ with tab4:
     st.subheader("Tích hợp Smart Contract trên Ethereum Sepolia")
     sc_left, sc_right = st.columns([1.2, 1])
 
+    # Giá trị sẽ ghi lên chuỗi: Solidity không có số thực nên lưu USD x 1e8 dạng số nguyên.
     onchain_val = int(round(fair_val * 1e8)) if fair_val is not None else 0
     with sc_left:
         st.code(
@@ -556,6 +579,7 @@ with tab4:
 
     with sc_right:
         st.markdown("**Mô phỏng chuẩn hóa dữ liệu đẩy lên chuỗi (`publish.py --dry-run`)**")
+        # Dry-run chỉ tính giá trị uint256 sẽ gửi, không gửi giao dịch thật.
         if st.button("Chạy mô phỏng Dry-Run toàn bộ token hợp lệ"):
             dry_df = publish_valuations(results_path=RESULTS_PATH, dry_run=True)
             st.dataframe(dry_df, width="stretch")

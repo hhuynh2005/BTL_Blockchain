@@ -34,9 +34,11 @@ except ImportError:  # pragma: no cover - tùy chọn nếu chưa cài python-do
 
 ROOT = Path(__file__).resolve().parent
 SOURCE_PATH = ROOT / "contract" / "TokenValuation.sol"
+# Artifact = kết quả biên dịch: ABI (mô tả các hàm để Python biết cách gọi) + bytecode (mã máy EVM chạy).
 ARTIFACT_PATH = ROOT / "contract" / "TokenValuation.json"
 DEPLOY_LOG_PATH = ROOT / "data" / "deploy_log.csv"
 
+# Mỗi mạng Ethereum có chainId riêng (mainnet = 1). Kiểm tra số này để không deploy nhầm mạng.
 SEPOLIA_CHAIN_ID = 11155111
 SOLC_VERSION = "0.8.20"
 
@@ -61,6 +63,7 @@ def compile_contract(source_path: Path = SOURCE_PATH, artifact_path: Path = ARTI
     artifact = {
         "contractName": "TokenValuation",
         "compiler": f"solc {SOLC_VERSION} (solc-js, optimizer 200 runs)",
+        # Lưu mã băm .sol lúc biên dịch: sửa .sol mà quên biên dịch lại thì deploy_sepolia và test sẽ phát hiện.
         "sourceSha256": source_sha256(source_path),
         "abi": abi,
         "bytecode": bytecode,
@@ -86,13 +89,17 @@ def deploy_contract(w3, acct, artifact: dict | None = None) -> tuple[str, str]:
     tx = factory.constructor().build_transaction(
         {
             "from": acct.address,
+            # nonce = số thứ tự giao dịch của ví; mỗi giao dịch cần nonce mới để không bị gửi trùng/phát lại.
             "nonce": w3.eth.get_transaction_count(acct.address),
+            # Gắn chainId vào chữ ký -> giao dịch chỉ hợp lệ trên đúng mạng này.
             "chainId": w3.eth.chain_id,
         }
     )
+    # Ký ngay trên máy bằng private key; chỉ giao dịch đã ký được gửi đi, private key không rời máy.
     signed = acct.sign_transaction(tx)
     tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
     receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=180)
+    # status = 1: thành công; 0: bị revert (hợp đồng từ chối, mọi thay đổi bị hoàn tác).
     if receipt.status != 1:
         raise RuntimeError(f"Giao dịch deploy thất bại: {Web3.to_hex(tx_hash)}")
     return receipt.contractAddress, Web3.to_hex(tx_hash)
@@ -103,8 +110,10 @@ def deploy_local() -> tuple[str, str]:
     from eth_account import Account
     from web3 import EthereumTesterProvider, Web3
 
+    # Blockchain giả lập chạy trong RAM: không cần mạng, không tốn ETH thật.
     w3 = Web3(EthereumTesterProvider())
     acct = Account.create()
+    # Chuyển 1 ETH (10**18 wei) từ tài khoản có sẵn của mạng giả lập sang ví mới để trả phí gas.
     w3.eth.send_transaction({"from": w3.eth.accounts[0], "to": acct.address, "value": 10**18})
     address, tx_hex = deploy_contract(w3, acct)
     print(f"[deploy] (EVM cục bộ) contract={address} | tx={tx_hex}")

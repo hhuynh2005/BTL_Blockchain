@@ -28,10 +28,13 @@ contract TokenValuation {
     mapping(address => bool) public authorizedOracles;
 
     /// @notice Ánh xạ từ địa chỉ Token sang bản ghi định giá mới nhất
+    // "private" chỉ chặn hợp đồng khác đọc trực tiếp; dữ liệu trên blockchain vẫn công khai với mọi người.
     mapping(address => ValuationRecord) private _valuations;
 
     /// @notice Danh sách các token đã từng được cập nhật định giá
+    // mapping không liệt kê được các khóa, nên cần thêm mảng để biết đã có những token nào.
     address[] private _registeredTokens;
+    // Tra mapping để tránh push trùng vào mảng (rẻ gas hơn nhiều so với duyệt cả mảng).
     mapping(address => bool) private _isTokenRegistered;
 
     // =========================================================================
@@ -64,6 +67,8 @@ contract TokenValuation {
 
     // =========================================================================
     // BỘ ĐIỀU KIỆN (MODIFIERS)
+    // Modifier chạy trước thân hàm; "_;" là chỗ thân hàm được chèn vào.
+    // require sai -> revert: hủy cả giao dịch, mọi thay đổi bị hoàn tác.
     // =========================================================================
 
     modifier onlyOwner() {
@@ -123,6 +128,7 @@ contract TokenValuation {
      * @param token Địa chỉ của token cần định giá
      * @param value Giá trị hợp lý ước tính (USD với 8 chữ số thập phân)
      */
+    // "public" thay vì "external" để setValuationBatch gọi lại được từ bên trong hợp đồng.
     function setValuation(address token, uint256 value) public onlyOracle {
         require(token != address(0), "TokenValuation: token address cannot be zero");
         require(value > 0, "TokenValuation: valuation must be strictly positive");
@@ -147,6 +153,8 @@ contract TokenValuation {
      * @param tokens Mảng danh sách địa chỉ token
      * @param values Mảng giá trị định giá tương ứng
      */
+    // "calldata": đọc thẳng từ dữ liệu giao dịch, không sao chép vào memory -> rẻ gas hơn.
+    // Chỉ cần 1 token lỗi là cả lô bị revert (tất cả hoặc không gì cả).
     function setValuationBatch(address[] calldata tokens, uint256[] calldata values) external onlyOracle {
         require(tokens.length == values.length, "TokenValuation: array length mismatch");
         require(tokens.length > 0, "TokenValuation: empty batch");
@@ -168,6 +176,7 @@ contract TokenValuation {
      */
     function getValuation(address token) external view returns (uint256 value, uint256 updatedAt) {
         ValuationRecord memory record = _valuations[token];
+        // Token chưa từng ghi -> mọi trường mặc định = 0. Revert thay vì trả giá 0 gây hiểu nhầm.
         require(record.updatedAt > 0, "TokenValuation: no valuation recorded for this token");
         return (record.valueUSD, record.updatedAt);
     }
